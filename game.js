@@ -23,7 +23,21 @@
     const cat = new OverheadCat(layer), purr = new Purr();
     let hand, tailHand;
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-    const reducedMotion = () => reduce.matches;
+    const motionChoice = document.querySelector('#motion');
+    try {
+        const saved = localStorage.getItem('momo-cat.motion');
+        if (saved === 'full' || saved === 'reduce') motionChoice.value = saved;
+    } catch { }
+    const reducedMotion = () => motionChoice.value === 'system' ? reduce.matches : motionChoice.value === 'reduce';
+    function labelMotion() {
+        motionChoice.options[0].textContent = reduce.matches ? '跟随系统（减少）' : '跟随系统（完整）';
+    }
+    labelMotion();
+    reduce.addEventListener('change', labelMotion);
+    motionChoice.onchange = () => {
+        try { localStorage.setItem('momo-cat.motion', motionChoice.value); }
+        catch { notice.textContent = '动作设置仅在本次有效。'; }
+    };
     const clamp = (n, a = 0, b = 1) => Math.max(a, Math.min(b, n));
     const follow = (a, b, dt, seconds) => a + (b - a) * -Math.expm1(-dt / seconds);
     const smooth = t => t * t * (3 - 2 * t);
@@ -87,10 +101,12 @@
         const zoom = Math.max(r.width / 1517, framedHeight / 935);
         const roomW = 1517 * zoom, roomH = 935 * zoom, roomX = (r.width - roomW) / 2;
         const roomY = (framedHeight - roomH) / 2 - (framedHeight - r.height);
-        const baseW = Math.min(roomW, r.width * 1.04) * .831, baseH = baseW * 935 / 1517;
         const scale = catScale;
+        // Reserve space for the ears and the forward lunge at the largest sizes.
+        const baseW = Math.min(roomW, r.width * (1 + .04 * clamp((1.25 - scale) / .20))) * .831;
+        const baseH = baseW * 935 / 1517;
         const w = baseW * scale, h = baseH * scale;
-        const x = r.width * .006 + (baseW - w) * .46;
+        const x = Math.max(-.041 * w, r.width * .006 + (baseW - w) * .46);
         const y = roomY + (roomH - baseH) * .49 + (baseH - h) * .51;
         const kittenAmount = clamp((.86 - scale) / (.86 - .65));
         const upperNeckExtra = kittenAmount * clamp(baseW * .062, 24, 44) / w;
@@ -339,8 +355,10 @@
         if (!keyboard && pointer === null && e.pointerType !== 'touch')
             end();
     });
+    const petKeys = new Map([['enter', 'back'], [' ', 'back'], ['t', 'tail'], ['h', 'head'], ['r', 'rump']]);
     stage.addEventListener('keydown', e => {
-        if (!ready || !activities.canPet || e.target !== stage || !['Enter', ' ', 't', 'T', 'h', 'H'].includes(e.key))
+        const action = petKeys.get(e.key.toLowerCase());
+        if (!ready || !activities.canPet || e.target !== stage || !action || e.ctrlKey || e.metaKey || e.altKey)
             return;
         e.preventDefault();
         if (e.repeat || keyboard || pointer !== null)
@@ -348,7 +366,7 @@
         if (down)
             end();
         lastPointer = null;
-        keyboard = { t: 'tail', h: 'head' }[e.key.toLowerCase()] || 'back';
+        keyboard = action;
         down = true;
         keyTime = 0;
         force = null;
@@ -359,16 +377,17 @@
         }
         else {
             setOver(true);
-            area = keyboard;
-            operator = keyboard === 'head' ? { u: .13, v: .49 } : { u: .30, v: .55 };
+            area = keyboard === 'head' ? 'head' : 'back';
+            operator = keyboard === 'head' ? { u: .13, v: .49 } : { u: keyboard === 'rump' ? .67 : .30, v: .55 };
             track(operator);
         }
     });
-    stage.addEventListener('keyup', e => { if ((keyboard === 'back' && ['Enter', ' '].includes(e.key)) ||
-        (keyboard === 'head' && e.key.toLowerCase() === 'h') || (keyboard === 'tail' && e.key.toLowerCase() === 't')) {
+    stage.addEventListener('keyup', e => {
+        if (!keyboard || keyboard !== petKeys.get(e.key.toLowerCase()))
+            return;
         end();
         e.preventDefault();
-    } });
+    });
     stage.addEventListener('blur', () => { if (keyboard)
         end(); });
     window.addEventListener('blur', () => end());
@@ -405,6 +424,8 @@
             }
             else if (keyboard === 'head')
                 target = { u: .18 - .05 * Math.cos(keyTime * 3.4), v: .49 + .064 * Math.sin(keyTime * 3.4) };
+            else if (keyboard === 'rump')
+                target = { u: .67 + .022 * Math.sin(keyTime * 4), v: .50 + .05 * Math.cos(keyTime * 4) };
             else
                 target = { u: .30 + .36 * (.5 - .5 * Math.cos(keyTime * 1.7)), v: .55 + .046 * Math.sin(keyTime * 1.7) };
             if (keyboard && mode === 'stroke' && over)
@@ -516,7 +537,17 @@
         }
         else if (handChange.view)
             handChange.reset();
-        cat.draw(view, input, dt);
+        // The resting hand applies pressure too. Only deliberate contact triggers a response.
+        const stroking = mode === 'stroke' && over && onBody && input && input.zone !== 'tail';
+        const catView = activities.companion.catView;
+        cat.motion.update(dt, {
+            ...activities.companion.action,
+            u: stroking ? pad.u : null, v: pad.v, forward: vx,
+            tailSpace: (catView.width - catView.x) / catView.w,
+            busyTail: !!tail.stroke || !!tail.releaseAngles || cat.tailMoving(0),
+            reduced: view.reduced, sleeping: cat.sleeping
+        });
+        cat.draw(catView, input, dt);
         if (visible && tail.stroke)
             blend = poseHands(dt);
         if (tail.amount < .002 && !tail.stroke) {

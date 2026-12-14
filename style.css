@@ -52,7 +52,9 @@ nav button[aria-pressed="true"],#start { background:var(--active); color:white; 
 #guide { font-size:.88rem; margin:0 8px 0 0; text-wrap:balance; }
 #guide span { margin-left:14px; }
 kbd { font:inherit; font-size:.8rem; padding:1px 5px; border:1px solid var(--line); background:var(--panel); border-radius:5px; }
-#settings { bottom:calc(100% + 8px); }
+#settings { bottom:calc(100% + 8px); max-height:calc(100dvh - 76px); overflow:auto; }
+#settings label[for="motion"] { align-items:center; margin-bottom:12px; }
+#motion { color:var(--ink); background:var(--hover); font:inherit; border:0; border-radius:8px; padding:6px; }
 label { display:flex; justify-content:space-between; font-size:.9rem; }
 output { color:var(--muted); font-variant-numeric:tabular-nums; }
 input { width:100%; margin:7px 0 14px; accent-color:var(--accent); }

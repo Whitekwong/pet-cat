@@ -1274,6 +1274,69 @@ const { OverheadCat } = (() => {
         }
         return 0;
     }
+    // A white foreleg, seen from above. Bake the fur and toe shadows once,
+    // then articulate the two legs independently under the shoulder layer.
+    function makeForeleg() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 160;
+        const g = canvas.getContext('2d');
+        const shape = new Path2D('M456 14 Q328 5 190 33 Q134 45 94 22 Q54 7 38 33 Q12 33 13 65 Q-1 92 24 110 Q38 150 84 135 Q145 116 210 129 Q348 158 460 145 C524 138 526 18 456 14 Z');
+        g.clip(shape);
+        const fur = g.createLinearGradient(0, 14, 0, 145);
+        for (const [stop, color] of [[0,'#b8a696'],[.25,'#e7ddd3'],[.49,'#f1ebe4'],[.72,'#dcd0c6'],[1,'#a89381']])
+            fur.addColorStop(stop, color);
+        g.fillStyle = fur;
+        g.fillRect(0, 0, 512, 160);
+        g.lineCap = 'round';
+        for (const [x, y, dy] of [[37,33,13],[12,65,4],[24,110,-12]]) {
+            for (const width of [16, 9, 4]) {
+                g.lineWidth = width;
+                g.strokeStyle = '#6b594937';
+                g.beginPath();
+                g.moveTo(x, y);
+                g.quadraticCurveTo(x + 19, y + dy, x + 46, y + dy * .7);
+                g.stroke();
+            }
+        }
+        let seed = 72;
+        const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+        g.lineWidth = 1.1;
+        for (let i = 0; i < 11000; i++) {
+            const x = rand() * 512, y = rand() * 160;
+            g.strokeStyle = rand() < .6 ? '#fffaf322' : '#79644d16';
+            g.beginPath();
+            g.moveTo(x, y);
+            g.lineTo(x - 4 - rand() * 13, y + (y - 80) * .06 + rand() * 4 - 2);
+            g.stroke();
+        }
+        const shade = g.createLinearGradient(80, 0, 480, 0);
+        shade.addColorStop(0, '#60453700');
+        shade.addColorStop(1, '#60453785');
+        g.fillStyle = shade;
+        g.fillRect(0, 0, 512, 160);
+        return canvas;
+    }
+    function drawForelegs(g, view, m) {
+        if (m.launch <= 0) return;
+        const w = view.w, mid = view.y + .484 * view.h;
+        for (const side of [-1, 1]) {
+            const reach = smooth(side < 0 ? 0 : .12, 1, m.launch);
+            if (!reach) continue;
+            const spread = Math.sin(reach * Math.PI);
+            const shoulderX = .335 - .097 * reach;
+            const toeX = .236 - (.33 + side * .008) * reach;
+            const toeY = side * (.056 + .082 * spread - .009 * reach);
+            const dx = shoulderX - toeX, dy = side * .043 - toeY;
+            g.save();
+            g.translate(view.x + w * toeX, mid + w * toeY);
+            g.rotate(Math.atan2(dy, dx));
+            g.scale(1, side);
+            g.drawImage(foreleg, -.035 * w, -.054 * w, (Math.hypot(dx, dy) + .07) * w, .108 * w);
+            g.restore();
+        }
+    }
+    let foreleg;
     class OverheadCat {
         constructor(canvas) {
             this.body = document.createElement('canvas');
@@ -1310,6 +1373,7 @@ const { OverheadCat } = (() => {
         }
         reset() {
             this.state = neutral();
+            this.motion = new CatActions.CatMotion();
             this.time = 0;
             this.tip.depth = 0;
             this.hasMesh = false;
@@ -1379,7 +1443,12 @@ const { OverheadCat } = (() => {
             const head = (1 - smooth(.21, .365, x)) * (1 - smooth(.15, .24, Math.abs(y - .49)));
             const chest = bell((x - .365) / .167, (y - .48) / .31);
             const ear1 = bell((x - .132) / .046, (y - .331) / .078), ear2 = bell((x - .123) / .051, (y - .608) / .056);
-            return { x, y, head, chest, ear1, ear2, spread: (y - spine) * widthWeight(x), travel: skinTravel(skullAt(x)) };
+            // Keep the neck and tail socket anchored while the spine and haunches rise.
+            const back = bell((x - .465) / .165, (y - spine) / .39);
+            const hips = bell((x - .666) / .126, (y - spine) / .38) * (1 - smooth(.713, .813, x));
+            const neck = 1 - smooth(.21, .53, x), front = 1 - smooth(.26, .735, x);
+            return { x, y, head, chest, ear1, ear2, back, hips, neck, front,
+                spread: (y - spine) * widthWeight(x), travel: skinTravel(skullAt(x)) };
         }
         alpha(u, v) {
             if (u < 0 || u >= 1 || v < 0 || v >= 1 || !this.surface.src)
@@ -1593,6 +1662,11 @@ const { OverheadCat } = (() => {
             const twitch = quiet ? 0 : Math.sin(this.delight * Math.PI * 2) * this.delight;
             s.earTurn1 += .31 * twitch + .3 * this.gaze;
             s.earTurn2 -= .24 * twitch - .3 * this.gaze;
+            const m = this.motion;
+            const ears = .47 * m.fold + .17 * m.nuzzle - .21 * m.attention;
+            s.earTurn1 += ears + 1.6 * m.cheek;
+            s.earTurn2 -= ears - 1.6 * m.cheek;
+            s.headAngle -= 1.4 * m.cheek;
             s.headAngle -= .29 * this.gaze;
             s.headAngle -= .062 * this.sleepDepth;
             s.headC = Math.cos(s.headAngle) - 1;
@@ -1634,8 +1708,10 @@ const { OverheadCat } = (() => {
                 g.age += dt * (quiet && !g.beats ? .45 : 1);
             tail.update(dt, (k, base, rest) => {
                 const age = g.age - k * g.delay;
-                if (age <= 0 || age >= g.duration)
-                    return base;
+                if (age <= 0 || age >= g.duration) {
+                    if (tail.releaseAngles || g.age < g.duration + g.delay) return base;
+                    return base + (tail.restsAbove ? 1 : -1) * this.motion.tail(k);
+                }
                 if (g.beats) {
                     const lift = swishAt(g.beats, age) * smooth(.025, .34, k);
                     const opposite = (tail.restsAbove ? 1 : -1) * (.24 + (.61 + .15 * k) * rest);
@@ -1659,6 +1735,23 @@ const { OverheadCat } = (() => {
             dx += v.travel * tissue * s.shoulderX * (.42 + .58 * v.head);
             dy += v.travel * tissue * s.shoulderY * (.47 + .53 * v.head);
             let shade = .018 * v.chest * s.breath, nap = trail;
+            const m = this.motion, arch = v.back * m.arch, rise = v.hips * m.lift;
+            // The camera looks down. Show height with foreshortening, a broader
+            // silhouette and a moving highlight along the raised part of the spine.
+            // Rotate the skull as one piece and progressively share the turn
+            // with the neck and shoulders. Keep the hind feet planted on takeoff.
+            if (Math.abs(m.turn) > .0001 && v.neck) {
+                const a = m.turn * v.neck, c = Math.cos(a) - 1, sn = Math.sin(a);
+                dx += rx * c - ry * sn;
+                dy += (rx * sn + ry * c - .036 * m.turn * v.neck) / metric;
+            }
+            dx += v.front * (.052 * m.crouch - .099 * m.launch) + .026 * v.neck * m.trackBack;
+            dx += v.head * (-.022 * m.nuzzle - .013 * m.arch);
+            dy += v.head * m.cheek;
+            dx += (v.x - .465) * .085 * arch + .016 * rise;
+            dy += (v.y - spine) * (.21 * arch + .19 * rise) - .042 * arch - .062 * rise;
+            dy += v.hips * m.wiggle + (v.y - spine) * v.chest * (.16 * m.crouch - .13 * m.launch);
+            shade += .128 * arch + .14 * rise - .09 * v.chest * m.crouch;
             if ((s.load > .001 || s.lift > .001) && Math.abs(v.x - s.x) < .30 && Math.abs(v.y - s.y) < .47) {
                 const x = v.x - s.x, y = (v.y - s.y) * metric;
                 const along = x * s.axisX + y * s.axisY, across = -x * s.axisY + y * s.axisX;
@@ -1759,6 +1852,10 @@ const { OverheadCat } = (() => {
             g.clearRect(0, 0, this.canvas.width, this.canvas.height);
             g.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
             this.tailPhoto.draw(g, view, this.tail, this.socket);
+            if (this.motion.launch > 0) {
+                foreleg ??= makeForeleg();
+                drawForelegs(g, view, this.motion);
+            }
             g.setTransform(1, 0, 0, 1, 0, 0);
             g.drawImage(this.body, 0, 0);
             this.move(this.weights(input?.u ?? s.x, input?.v ?? s.y), 0, o);

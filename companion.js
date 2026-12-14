@@ -8,7 +8,7 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
     const guides = {
         pet: freeGuide,
         feed: '点食物投喂，爱吃的有 ♥ 标记<span>按 1 / 2 / 3 选食物，Esc 返回</span>',
-        wand: '把羽毛移进猫脸前的圈，再拉远<span>方向键移动，空格来回挥动，Esc 返回</span>',
+        wand: '上下晃动羽毛看它转头，在圈里停一停引它扑抓<span>方向键移动，空格挥动，Esc 返回</span>',
         sleep: '轻点画面叫醒猫咪，打开声音听呼噜<span>空格也能叫醒</span>'
     };
     const storageKey = 'momo-cat.care.v1';
@@ -17,8 +17,9 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
     catch { get('noSave').hidden = false; }
     const pet = new Companion(raw);
     const lure = new Lure();
-    let tool = pet.sleeping ? 'sleep' : 'pet', eating = 0, jump = 0, lastSave = 0;
-    let view, pointer = null, sweep = 0, target, feather, ring;
+    const pounce = new CatActions.Pounce();
+    let tool = pet.sleeping ? 'sleep' : 'pet', eating = 0, lastSave = 0;
+    let view, wandView, pointer = null, sweep = 0, target, feather, ring, perch;
     const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
     const blocked = () => !panel.hidden || !get('coats').hidden || !get('settings').hidden;
 
@@ -96,15 +97,19 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         dish.hidden = !eating;
         get('guide').innerHTML = guides[tool];
         stage.setAttribute('aria-label', { pet: '抚摸猫咪', feed: '喂猫咪', wand: '挥动逗猫棒', sleep: '叫醒猫咪' }[tool]);
-        stage.setAttribute('aria-keyshortcuts', { pet: 'Space Enter H T', feed: '1 2 3 Escape',
+        stage.setAttribute('aria-keyshortcuts', { pet: 'Space Enter H R T', feed: '1 2 3 Escape',
             wand: 'ArrowLeft ArrowRight ArrowUp ArrowDown Space Escape', sleep: 'Space Enter' }[tool]);
     }
     function resetWand() {
         if (!view) return;
-        feather = { x: view.width * .54, y: view.height * .29, vx: 0, vy: 0 };
+        perch = { x: view.width * .19, y: Math.max(72, view.height * .235) };
+        if (view.height < 275) perch.x = view.width * .265;
+        feather = { ...perch, vx: 0, vy: 0 };
         target = { x: feather.x, y: feather.y };
-        ring = { x: Math.max(35, view.x + view.w * .105), y: view.y + view.h * .49,
-            r: clamp(view.w * .073, 26, 72) };
+        // Leave a landing zone in front of the muzzle, clear of the cat's face.
+        const w = Math.min(view.w * .90, view.width * .765), h = w * 935 / 1517;
+        ring = { x: view.width * .13, y: view.height * .49, r: clamp(w * .084, 28, 74) };
+        wandView = { ...view, w, h, x: ring.x + .09 * w, y: ring.y - .484 * h };
         lure.armed = true;
     }
     function release() {
@@ -117,7 +122,8 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         release();
         showProfiles(false);
         get('toast').hidden = true;
-        eating = jump = 0;
+        eating = 0;
+        pounce.cancel();
         tool = next;
         if (tool === 'sleep') pet.sleeping = true;
         else pet.wake();
@@ -217,44 +223,57 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
     function chase(dt) {
         if (sweep) {
             sweep += dt;
-            const t = .5 + .5 * Math.cos(Math.min(1, sweep / 1.45) * 2 * Math.PI);
-            target.x = ring.x + t * view.width * .45;
-            target.y = ring.y - t * view.height * .22;
-            if (sweep >= 1.45) sweep = 0;
+            const travel = clamp((Math.abs(sweep - 1.08) - .53) / .55, 0, 1);
+            const t = .5 - .5 * Math.cos(travel * Math.PI);
+            target.x = ring.x + t * (perch.x - ring.x);
+            target.y = ring.y + t * (perch.y - ring.y);
+            if (sweep >= 2.16) sweep = 0;
         }
         // A damped spring lets the feathers lag behind the moving rod.
         const f = feather;
+        const destination = pounce.pinned ? ring : target;
         const steps = Math.ceil(dt * 90);
         for (let i = 0; i < steps; i++) {
             const h = dt / steps;
             for (const axis of ['x', 'y']) {
                 const speed = 'v' + axis;
-                f[speed] += ((target[axis] - f[axis]) * 290 - 26 * f[speed]) * h;
+                f[speed] += ((destination[axis] - f[axis]) * 290 - 26 * f[speed]) * h;
                 f[axis] += f[speed] * h;
             }
         }
-        if (view.reduced) Object.assign(f, target, { vx: 0, vy: 0 });
+        if (view.reduced) Object.assign(f, { x: destination.x, y: destination.y, vx: 0, vy: 0 });
         plume.style.left = f.x + 'px';
         plume.style.top = f.y + 'px';
+        plume.firstElementChild.style.scale = String(view.reduced ? 1 : 1 - .24 * pounce.launch);
         plume.firstElementChild.style.rotate = clamp(f.vx / view.width * 28, -48, 48) + 'deg';
         const distance = Math.hypot(f.x - ring.x, f.y - ring.y) / ring.r;
-        react(clamp((f.y - ring.y) / view.height * (pet.trait === 1 ? 2.1 : 1.4), -.72, .72), false);
-        if (!lure.approach(distance) || jump > 0) return;
+        if (lure.approach(distance) && !pounce.active) {
+            if (pet.tired || pet.food < 5) {
+                restOrEat();
+                return;
+            }
+            pounce.start(pet.trait);
+        }
+        // A fly-by should keep the cat tracking, not pull the toy out of the player's hand.
+        if (!pounce.advance(dt, lure.armed)) return;
         const hearts = pet.pounce();
         if (!hearts) {
-            const tired = pet.tired;
-            choose(tired ? 'sleep' : 'feed');
-            toast(tired ? '玩累啦，让我睡一会儿' : '饿啦，想吃' + menu[pet.trait].name);
+            restOrEat();
             return;
         }
-        jump = .48;
         award(hearts);
-        react((f.y - ring.y) / ring.r * .45, true, 2);
+        react(0, true, 2);
+    }
+    function restOrEat() {
+        const tired = pet.tired;
+        choose(tired ? 'sleep' : 'feed');
+        toast(tired ? '玩累啦，让我睡一会儿' : '饿啦，想吃' + menu[pet.trait].name);
     }
     function draw(ctx) {
         if (care.hidden || tool !== 'wand') return;
         const f = feather, w = view.width, h = view.height;
         ctx.save();
+        ctx.globalAlpha = 1 - pounce.launch;
         ctx.lineWidth = 2;
         ctx.strokeStyle = lure.armed ? '#fff9df' : '#ffce80';
         ctx.setLineDash([5, 6]);
@@ -262,6 +281,14 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         ctx.arc(ring.x, ring.y, ring.r, 0, 2 * Math.PI);
         ctx.stroke();
         ctx.setLineDash([]);
+        if (pounce.windup) {
+            ctx.beginPath();
+            ctx.arc(ring.x, ring.y, ring.r, -Math.PI / 2, (2 * pounce.windup - .5) * Math.PI);
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#fff4b8';
+            ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
         const tipX = Math.min(w * .94, target.x + w * .17), tipY = Math.max(18, target.y - h * .28);
         ctx.shadowColor = '#3a1a1555';
         ctx.shadowOffsetY = 4;
@@ -278,7 +305,7 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         ctx.stroke();
         ctx.beginPath();
         ctx.moveTo(tipX, tipY);
-        ctx.quadraticCurveTo(f.x + w * .08, f.y, f.x, f.y - clamp(w * .078, 45, 96) * .27);
+        ctx.quadraticCurveTo(f.x + w * .08, f.y, f.x, f.y - clamp(w * .078, 45, 96) * (.27 - .067 * pounce.launch));
         ctx.lineWidth = 1.8;
         ctx.strokeStyle = '#fff3cd';
         ctx.stroke();
@@ -293,7 +320,7 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         if (!blocked()) {
             const asleep = pet.sleeping;
             const allowNap = tool === 'pet' || (tool === 'feed' && pet.full && !eating)
-                || (tool === 'wand' && pet.tired && !jump);
+                || (tool === 'wand' && pet.tired && !pounce.active);
             pet.advance(dt, allowNap);
             if (!asleep && pet.sleeping) choose('sleep', false);
             if (tool === 'wand') chase(dt);
@@ -306,13 +333,12 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
                 cat.look = eating ? .45 + bite * .32 : 0;
                 dish.hidden = !eating;
             }
-            jump = Math.max(0, jump - dt);
             vitals();
             lastSave += dt;
             if (lastSave >= 6) save();
         }
         cat.sleeping = pet.sleeping;
-        cat.lean = view.reduced ? 0 : eating ? .012 : .035 * Math.sin(Math.PI * jump / .48);
+        cat.lean = !view.reduced && eating ? .012 : 0;
     }
     function resize(next) {
         view = next;
@@ -327,6 +353,17 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
     renderTool();
     care.hidden = false;
     return {
+        get catView() {
+            if (tool !== 'wand') return view;
+            wandView.reduced = view.reduced;
+            return wandView;
+        },
+        get action() {
+            if (tool !== 'wand') return { trait: pet.trait };
+            return { trait: pet.trait, watching: true, windup: pounce.windup, launch: pounce.launch,
+                aimX: (feather.x - wandView.x) / wandView.w - .269,
+                aimY: (feather.y - ring.y) / wandView.w };
+        },
         get canPet() { return tool === 'pet' && panel.hidden; },
         interact() { pet.interact(); },
         petBonus() { return pet.pet(); },

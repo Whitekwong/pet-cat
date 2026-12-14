@@ -7,7 +7,7 @@ function createActivities(stage, stopPetting, changeCoat, react) {
     const round = get('round'), bug = get('bug'), board = get('scoreboard');
     const meter = wish.querySelector('i'), modes = document.querySelectorAll('[data-mode]');
     const guide = {
-        free: '轻抚头背，向外捋尾巴，攒爱心换毛色<span><kbd>H</kbd> 摸头　<kbd>空格</kbd> 摸背　<kbd>T</kbd> 捋尾巴</span>',
+        free: '摸头会蹭手，顺背会拱起，轻揉尾根试试<span><kbd>H</kbd> 摸头　<kbd>空格</kbd> 顺背　<kbd>R</kbd> 揉尾根　<kbd>T</kbd> 捋尾巴</span>',
         wish: '跟着气泡抚摸，完成一轮多得 3 颗心<span><kbd>H</kbd> 头　<kbd>空格</kbd> 背　<kbd>T</kbd> 尾巴</span>',
         hunt: '点萤火虫，粉色 3 分，5 连中加 2 分<span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> 对应左、中、右</span>'
     };
@@ -231,7 +231,7 @@ function createActivities(stage, stopPetting, changeCoat, react) {
         wish.hidden = mode !== 'wish';
         pet = new Petting(mode === 'wish');
         stage.setAttribute('aria-label', mode === 'hunt' ? '抓萤火虫' : '抚摸猫咪');
-        stage.setAttribute('aria-keyshortcuts', mode === 'hunt' ? '1 2 3' : 'Space Enter H T');
+        stage.setAttribute('aria-keyshortcuts', mode === 'hunt' ? '1 2 3' : 'Space Enter H R T');
         if (mode === 'free') companion.setActive(true);
         if (mode === 'hunt') {
             previousNight = document.documentElement.classList.contains('night');
