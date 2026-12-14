@@ -1,0 +1,340 @@
+"use strict";
+
+function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeGuide }) {
+    const { Companion, Lure, menu, traits } = CatCare;
+    const get = id => document.getElementById(id);
+    const care = get('care'), panel = get('traits'), personality = get('personality');
+    const tools = get('tools'), meals = get('meals'), dish = get('dish'), plume = get('lure');
+    const guides = {
+        pet: freeGuide,
+        feed: '点食物投喂，爱吃的有 ♥ 标记<span>按 1 / 2 / 3 选食物，Esc 返回</span>',
+        wand: '把羽毛移进猫脸前的圈，再拉远<span>方向键移动，空格来回挥动，Esc 返回</span>',
+        sleep: '轻点画面叫醒猫咪，打开声音听呼噜<span>空格也能叫醒</span>'
+    };
+    const storageKey = 'momo-cat.care.v1';
+    let raw;
+    try { raw = localStorage.getItem(storageKey); }
+    catch { get('noSave').hidden = false; }
+    const pet = new Companion(raw);
+    const lure = new Lure();
+    let tool = pet.sleeping ? 'sleep' : 'pet', eating = 0, jump = 0, lastSave = 0;
+    let view, pointer = null, sweep = 0, target, feather, ring;
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+    const blocked = () => !panel.hidden || !get('coats').hidden || !get('settings').hidden;
+
+    function save() {
+        lastSave = 0;
+        try {
+            const snapshot = JSON.stringify(pet.save());
+            if (snapshot === raw) return;
+            // A stale background page must not replace a newer care save on exit.
+            if (localStorage.getItem(storageKey) !== raw) {
+                get('noSave').textContent = '养成进度已在其他页面更新，请刷新后继续。';
+                get('noSave').hidden = false;
+                return;
+            }
+            localStorage.setItem(storageKey, snapshot);
+            raw = snapshot;
+        }
+        catch { get('noSave').hidden = false; }
+    }
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+
+    function vitals() {
+        for (const id of ['food', 'energy']) {
+            const meter = get(id), value = Math.round(pet[id]);
+            if (meter.value !== value || !meter.title) {
+                meter.value = value;
+                meter.title = value + '%';
+                meter.classList.toggle('low', value < 20);
+            }
+        }
+    }
+    function showProfiles(open) {
+        panel.hidden = !open;
+        personality.setAttribute('aria-expanded', open);
+        if (open) {
+            stopPetting();
+            pet.interact();
+        }
+    }
+    function renderTrait() {
+        personality.querySelector('b').textContent = pet.profile.name;
+        personality.setAttribute('aria-label', '性格 ' + pet.profile.name + '，点击切换');
+        for (const [i, button] of Array.from(get('profiles').children).entries()) {
+            button.setAttribute('aria-pressed', pet.trait === i);
+            meals.children[i + 1].classList.toggle('favorite', pet.trait === i);
+        }
+    }
+    personality.onclick = () => showProfiles(panel.hidden);
+    document.addEventListener('pointerdown', e => {
+        if (!panel.hidden && !panel.contains(e.target) && !personality.contains(e.target)) showProfiles(false);
+    });
+    traits.forEach((trait, i) => {
+        const button = document.createElement('button');
+        button.innerHTML = '<b>' + trait.name + '</b><span>偏爱' + menu[i].name + '</span><small>' + trait.detail + '</small>';
+        button.onclick = () => {
+            pet.trait = i;
+            pet.interact();
+            renderTrait();
+            save();
+            showProfiles(false);
+            stage.focus({ preventScroll: true });
+            toast(trait.name + '猫最爱吃' + menu[i].name);
+        };
+        get('profiles').append(button);
+    });
+
+    function renderTool() {
+        for (const button of tools.children) button.setAttribute('aria-pressed', button.dataset.tool === tool);
+        tools.querySelector('[data-tool=sleep] span').textContent = pet.sleeping ? '叫醒' : '睡觉';
+        tools.hidden = tool === 'feed';
+        meals.hidden = tool !== 'feed';
+        plume.hidden = tool !== 'wand';
+        get('dream').hidden = !pet.sleeping;
+        dish.hidden = !eating;
+        get('guide').innerHTML = guides[tool];
+        stage.setAttribute('aria-label', { pet: '抚摸猫咪', feed: '喂猫咪', wand: '挥动逗猫棒', sleep: '叫醒猫咪' }[tool]);
+        stage.setAttribute('aria-keyshortcuts', { pet: 'Space Enter H T', feed: '1 2 3 Escape',
+            wand: 'ArrowLeft ArrowRight ArrowUp ArrowDown Space Escape', sleep: 'Space Enter' }[tool]);
+    }
+    function resetWand() {
+        if (!view) return;
+        feather = { x: view.width * .54, y: view.height * .29, vx: 0, vy: 0 };
+        target = { x: feather.x, y: feather.y };
+        ring = { x: Math.max(35, view.x + view.w * .105), y: view.y + view.h * .49,
+            r: clamp(view.w * .073, 26, 72) };
+        lure.armed = true;
+    }
+    function release() {
+        if (pointer !== null && stage.hasPointerCapture(pointer)) stage.releasePointerCapture(pointer);
+        pointer = null;
+        sweep = 0;
+    }
+    function choose(next, focus = true) {
+        stopPetting();
+        release();
+        showProfiles(false);
+        get('toast').hidden = true;
+        eating = jump = 0;
+        tool = next;
+        if (tool === 'sleep') pet.sleeping = true;
+        else pet.wake();
+        if (tool === 'wand') resetWand();
+        react(0, false);
+        renderTool();
+        save();
+        if (focus) stage.focus({ preventScroll: true });
+    }
+    for (const button of tools.children) {
+        button.onclick = () => choose(tool === button.dataset.tool ? 'pet' : button.dataset.tool);
+    }
+    get('backToPet').onclick = () => choose('pet');
+
+    function award(hearts) {
+        vitals();
+        save();
+        earn(hearts);
+        if (view) reward(view.x + .19 * view.w, view.y + .33 * view.h, hearts, true);
+    }
+    function feed(i) {
+        if (tool !== 'feed' || eating || blocked()) return;
+        stage.focus({ preventScroll: true });
+        const hearts = pet.feed(i);
+        if (!hearts) {
+            toast('肚子饱啦，来玩逗猫棒吧');
+            return;
+        }
+        eating = 1.65;
+        dish.hidden = false;
+        get('snack').querySelector('use').setAttribute('href', '#' + menu[i].icon);
+        toast((hearts === 2 ? '最爱吃' : '吃到了') + menu[i].name + '，饱腹 ' + Math.round(pet.food) + '%');
+        award(hearts);
+        react(.5, true);
+    }
+    menu.forEach((meal, i) => {
+        const button = document.createElement('button');
+        button.innerHTML = '<svg><use href="#' + meal.icon + '"/></svg>' + meal.name;
+        button.title = '饱腹 +' + meal.fill;
+        button.onclick = () => feed(i);
+        meals.append(button);
+    });
+
+    function aim(e) {
+        const bounds = stage.getBoundingClientRect();
+        sweep = 0;
+        target.x = clamp(e.clientX - bounds.left, 16, view.width - 16);
+        target.y = clamp(e.clientY - bounds.top, 20, view.height - 20);
+    }
+    stage.addEventListener('pointerdown', e => {
+        if (care.hidden || blocked() || e.target.closest('button,#care') || e.button !== 0 || !view) return;
+        if (pet.sleeping) {
+            choose('pet');
+            e.stopImmediatePropagation();
+            e.preventDefault();
+        } else if (tool === 'wand' && pointer === null) {
+            pointer = e.pointerId;
+            stage.setPointerCapture(pointer);
+            stage.focus({ preventScroll: true });
+            aim(e);
+            e.preventDefault();
+        }
+    });
+    stage.addEventListener('pointermove', e => {
+        if (tool !== 'wand' || care.hidden || blocked() || !view || e.target.closest('button,#care')) return;
+        if (pointer === e.pointerId || (pointer === null && e.pointerType === 'mouse')) aim(e);
+    });
+    for (const type of ['pointerup','pointercancel','lostpointercapture'])
+        stage.addEventListener(type, e => { if (e.pointerId === pointer) release(); });
+    window.addEventListener('blur', release);
+    document.addEventListener('keydown', e => {
+        if (care.hidden) return;
+        if (e.key === 'Escape' && !panel.hidden) {
+            showProfiles(false);
+            personality.focus({ preventScroll: true });
+        } else if (e.key === 'Escape' && !blocked() && tool !== 'pet') choose('pet');
+        else return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    });
+    stage.addEventListener('keydown', e => {
+        if (care.hidden || e.target !== stage || blocked() || !view) return;
+        if (tool === 'sleep' && [' ', 'Enter'].includes(e.key)) choose('pet');
+        else if (tool === 'feed' && ['1','2','3'].includes(e.key)) {
+            if (!e.repeat) feed(Number(e.key) - 1);
+        } else if (tool === 'wand' && e.key === ' ') {
+            if (!e.repeat && !sweep) sweep = .001;
+        } else if (tool === 'wand' && e.key.startsWith('Arrow')) {
+            sweep = 0;
+            target.x = clamp(target.x + ((e.key === 'ArrowRight') - (e.key === 'ArrowLeft')) * view.width * .06, 16, view.width - 16);
+            target.y = clamp(target.y + ((e.key === 'ArrowDown') - (e.key === 'ArrowUp')) * view.height * .08, 20, view.height - 20);
+        } else return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    });
+
+    function chase(dt) {
+        if (sweep) {
+            sweep += dt;
+            const t = .5 + .5 * Math.cos(Math.min(1, sweep / 1.45) * 2 * Math.PI);
+            target.x = ring.x + t * view.width * .45;
+            target.y = ring.y - t * view.height * .22;
+            if (sweep >= 1.45) sweep = 0;
+        }
+        // A damped spring lets the feathers lag behind the moving rod.
+        const f = feather;
+        const steps = Math.ceil(dt * 90);
+        for (let i = 0; i < steps; i++) {
+            const h = dt / steps;
+            for (const axis of ['x', 'y']) {
+                const speed = 'v' + axis;
+                f[speed] += ((target[axis] - f[axis]) * 290 - 26 * f[speed]) * h;
+                f[axis] += f[speed] * h;
+            }
+        }
+        if (view.reduced) Object.assign(f, target, { vx: 0, vy: 0 });
+        plume.style.left = f.x + 'px';
+        plume.style.top = f.y + 'px';
+        plume.firstElementChild.style.rotate = clamp(f.vx / view.width * 28, -48, 48) + 'deg';
+        const distance = Math.hypot(f.x - ring.x, f.y - ring.y) / ring.r;
+        react(clamp((f.y - ring.y) / view.height * (pet.trait === 1 ? 2.1 : 1.4), -.72, .72), false);
+        if (!lure.approach(distance) || jump > 0) return;
+        const hearts = pet.pounce();
+        if (!hearts) {
+            const tired = pet.tired;
+            choose(tired ? 'sleep' : 'feed');
+            toast(tired ? '玩累啦，让我睡一会儿' : '饿啦，想吃' + menu[pet.trait].name);
+            return;
+        }
+        jump = .48;
+        award(hearts);
+        react((f.y - ring.y) / ring.r * .45, true, 2);
+    }
+    function draw(ctx) {
+        if (care.hidden || tool !== 'wand') return;
+        const f = feather, w = view.width, h = view.height;
+        ctx.save();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = lure.armed ? '#fff9df' : '#ffce80';
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, ring.r, 0, 2 * Math.PI);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const tipX = Math.min(w * .94, target.x + w * .17), tipY = Math.max(18, target.y - h * .28);
+        ctx.shadowColor = '#3a1a1555';
+        ctx.shadowOffsetY = 4;
+        ctx.shadowBlur = 5;
+        ctx.beginPath();
+        ctx.moveTo(w + 12, h * .18);
+        ctx.quadraticCurveTo((w + tipX) / 2, tipY - .055 * h, tipX, tipY);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#884d34';
+        ctx.lineWidth = clamp(w * .008, 4, 9);
+        ctx.stroke();
+        ctx.strokeStyle = '#e6a66a';
+        ctx.lineWidth *= .54;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.quadraticCurveTo(f.x + w * .08, f.y, f.x, f.y - clamp(w * .078, 45, 96) * .27);
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = '#fff3cd';
+        ctx.stroke();
+        ctx.restore();
+    }
+    function tick(dt, cat) {
+        if (care.hidden) {
+            cat.sleeping = false;
+            cat.lean = 0;
+            return;
+        }
+        if (!blocked()) {
+            const asleep = pet.sleeping;
+            const allowNap = tool === 'pet' || (tool === 'feed' && pet.full && !eating)
+                || (tool === 'wand' && pet.tired && !jump);
+            pet.advance(dt, allowNap);
+            if (!asleep && pet.sleeping) choose('sleep', false);
+            if (tool === 'wand') chase(dt);
+            if (eating) {
+                eating = Math.max(0, eating - dt);
+                const phase = (1.65 - eating) / 1.65;
+                const bite = view.reduced ? 0 : Math.sin(phase * 3 * Math.PI) ** 2;
+                get('snack').style.scale = String(1 - .29 * Math.floor(phase * 3));
+                dish.style.translate = '0 ' + (bite * 3) + 'px';
+                cat.look = eating ? .45 + bite * .32 : 0;
+                dish.hidden = !eating;
+            }
+            jump = Math.max(0, jump - dt);
+            vitals();
+            lastSave += dt;
+            if (lastSave >= 6) save();
+        }
+        cat.sleeping = pet.sleeping;
+        cat.lean = view.reduced ? 0 : eating ? .012 : .035 * Math.sin(Math.PI * jump / .48);
+    }
+    function resize(next) {
+        view = next;
+        if (tool === 'wand') resetWand();
+        dish.style.left = Math.max(view.width * .085, view.x + .095 * view.w) + 'px';
+        dish.style.top = view.y + .67 * view.h + 'px';
+        get('dream').style.left = Math.max(view.width * .16, view.x + .205 * view.w) + 'px';
+        get('dream').style.top = Math.max(63, view.height * .24) + 'px';
+    }
+    renderTrait();
+    vitals();
+    renderTool();
+    care.hidden = false;
+    return {
+        get canPet() { return tool === 'pet' && panel.hidden; },
+        interact() { pet.interact(); },
+        petBonus() { return pet.pet(); },
+        setActive(active) {
+            if (!active) choose('pet', false);
+            care.hidden = !active;
+            if (active) renderTool();
+        },
+        resize, tick, draw
+    };
+}
