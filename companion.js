@@ -4,11 +4,16 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
     const { Companion, Lure, menu, traits } = CatCare;
     const get = id => document.getElementById(id);
     const care = get('care'), panel = get('traits'), personality = get('personality');
-    const tools = get('tools'), meals = get('meals'), dish = get('dish'), plume = get('lure');
+    const tools = get('tools'), meals = get('meals'), dish = get('dish');
+    // Reuse the toolbar artwork in the scene so a paw can cover the feather.
+    const plume = new Image();
+    plume.src = 'data:image/svg+xml,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="144" height="144">' +
+        get('plume').innerHTML + '</svg>');
     const guides = {
         pet: freeGuide,
         feed: '点食物投喂，爱吃的有 ♥ 标记<span>按 1 / 2 / 3 选食物，Esc 返回</span>',
-        wand: '上下晃动羽毛看它转头，在圈里停一停引它扑抓<span>方向键移动，空格挥动，Esc 返回</span>',
+        wand: '在圈边逗它拍羽毛，移进圈里引它扑抓<span>方向键移动，空格挥动，Esc 返回</span>',
         sleep: '轻点画面叫醒猫咪，打开声音听呼噜<span>空格也能叫醒</span>'
     };
     const storageKey = 'momo-cat.care.v1';
@@ -92,7 +97,6 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         tools.querySelector('[data-tool=sleep] span').textContent = pet.sleeping ? '叫醒' : '睡觉';
         tools.hidden = tool === 'feed';
         meals.hidden = tool !== 'feed';
-        plume.hidden = tool !== 'wand';
         get('dream').hidden = !pet.sleeping;
         dish.hidden = !eating;
         get('guide').innerHTML = guides[tool];
@@ -242,11 +246,8 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
             }
         }
         if (view.reduced) Object.assign(f, { x: destination.x, y: destination.y, vx: 0, vy: 0 });
-        plume.style.left = f.x + 'px';
-        plume.style.top = f.y + 'px';
-        plume.firstElementChild.style.scale = String(view.reduced ? 1 : 1 - .24 * pounce.launch);
-        plume.firstElementChild.style.rotate = clamp(f.vx / view.width * 28, -48, 48) + 'deg';
         const distance = Math.hypot(f.x - ring.x, f.y - ring.y) / ring.r;
+        f.nearby = distance > 1 && distance <= 1.9 && f.x < wandView.x + .08 * wandView.w;
         if (lure.approach(distance) && !pounce.active) {
             if (pet.tired || pet.food < 5) {
                 restOrEat();
@@ -269,7 +270,7 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         choose(tired ? 'sleep' : 'feed');
         toast(tired ? '玩累啦，让我睡一会儿' : '饿啦，想吃' + menu[pet.trait].name);
     }
-    function draw(ctx) {
+    function draw(ctx, cat) {
         if (care.hidden || tool !== 'wand') return;
         const f = feather, w = view.width, h = view.height;
         ctx.save();
@@ -305,10 +306,22 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         ctx.stroke();
         ctx.beginPath();
         ctx.moveTo(tipX, tipY);
-        ctx.quadraticCurveTo(f.x + w * .08, f.y, f.x, f.y - clamp(w * .078, 45, 96) * (.27 - .067 * pounce.launch));
+        const size = clamp(w * .078, 45, 96) * (view.reduced ? 1 : 1 - .24 * pounce.launch);
+        ctx.quadraticCurveTo(f.x + w * .08, f.y, f.x, f.y - size * .27);
         ctx.lineWidth = 1.8;
         ctx.strokeStyle = '#fff3cd';
         ctx.stroke();
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(clamp(f.vx / w * 28, -48, 48) * Math.PI / 180);
+        if (plume.naturalWidth) ctx.drawImage(plume, -size / 2, -size / 2, size, size);
+        ctx.restore();
+        // Only the part over the toy changes depth. The leg stays behind the face.
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, size * .54, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.shadowColor = 'transparent';
+        cat.drawPawTip(ctx);
         ctx.restore();
     }
     function tick(dt, cat) {
@@ -359,8 +372,9 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
             return wandView;
         },
         get action() {
-            if (tool !== 'wand') return { trait: pet.trait };
+            if (tool !== 'wand') return { trait: pet.trait, petting: !care.hidden && tool === 'pet' && !blocked() };
             return { trait: pet.trait, watching: true, windup: pounce.windup, launch: pounce.launch,
+                nearby: feather.nearby, miss: pounce.miss,
                 aimX: (feather.x - wandView.x) / wandView.w - .269,
                 aimY: (feather.y - ring.y) / wandView.w };
         },

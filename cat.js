@@ -1317,26 +1317,29 @@ const { OverheadCat } = (() => {
         g.fillRect(0, 0, 512, 160);
         return canvas;
     }
-    function drawForelegs(g, view, m) {
-        if (m.launch <= 0) return;
-        const w = view.w, mid = view.y + .484 * view.h;
-        for (const side of [-1, 1]) {
-            const reach = smooth(side < 0 ? 0 : .12, 1, m.launch);
-            if (!reach) continue;
-            const spread = Math.sin(reach * Math.PI);
-            const shoulderX = .335 - .097 * reach;
-            const toeX = .236 - (.33 + side * .008) * reach;
-            const toeY = side * (.056 + .082 * spread - .009 * reach);
-            const dx = shoulderX - toeX, dy = side * .043 - toeY;
-            g.save();
-            g.translate(view.x + w * toeX, mid + w * toeY);
-            g.rotate(Math.atan2(dy, dx));
-            g.scale(1, side);
-            g.drawImage(foreleg, -.035 * w, -.054 * w, (Math.hypot(dx, dy) + .07) * w, .108 * w);
-            g.restore();
-        }
+    function makePawTip(leg) {
+        const tip = document.createElement('canvas');
+        tip.width = leg.width;
+        tip.height = leg.height;
+        const g = tip.getContext('2d');
+        g.drawImage(leg, 0, 0);
+        g.globalCompositeOperation = 'destination-in';
+        const fade = g.createLinearGradient(155, 0, 325, 0);
+        fade.addColorStop(0, 'black');
+        fade.addColorStop(1, 'transparent');
+        g.fillStyle = fade;
+        g.fillRect(0, 0, tip.width, tip.height);
+        return tip;
     }
-    let foreleg;
+    let foreleg, pawTip;
+    function drawLeg(g, leg, image) {
+        g.save();
+        g.translate(leg.x, leg.y);
+        g.rotate(leg.angle);
+        g.scale(1, leg.side);
+        g.drawImage(image, -leg.pad, -leg.height / 2, leg.length, leg.height);
+        g.restore();
+    }
     class OverheadCat {
         constructor(canvas) {
             this.body = document.createElement('canvas');
@@ -1374,6 +1377,7 @@ const { OverheadCat } = (() => {
         reset() {
             this.state = neutral();
             this.motion = new CatActions.CatMotion();
+            this.foregroundPaw = null;
             this.time = 0;
             this.tip.depth = 0;
             this.hasMesh = false;
@@ -1735,7 +1739,8 @@ const { OverheadCat } = (() => {
             dx += v.travel * tissue * s.shoulderX * (.42 + .58 * v.head);
             dy += v.travel * tissue * s.shoulderY * (.47 + .53 * v.head);
             let shade = .018 * v.chest * s.breath, nap = trail;
-            const m = this.motion, arch = v.back * m.arch, rise = v.hips * m.lift;
+            const m = this.motion, paws = m.paws;
+            const arch = v.back * (m.arch + paws.arch), rise = v.hips * m.lift;
             // The camera looks down. Show height with foreshortening, a broader
             // silhouette and a moving highlight along the raised part of the spine.
             // Rotate the skull as one piece and progressively share the turn
@@ -1752,6 +1757,12 @@ const { OverheadCat } = (() => {
             dy += (v.y - spine) * (.21 * arch + .19 * rise) - .042 * arch - .062 * rise;
             dy += v.hips * m.wiggle + (v.y - spine) * v.chest * (.16 * m.crouch - .13 * m.launch);
             shade += .128 * arch + .14 * rise - .09 * v.chest * m.crouch;
+            // Transfer weight to the pressing paw. Keep the haunches planted
+            // while the shoulders sink and the stretch travels down the back.
+            const weight = (v.y - spine) * paws.beat * v.chest;
+            dx -= .19 * weight + v.front * (.018 * paws.knead + .038 * paws.dip + .027 * paws.tap);
+            dy += .022 * v.neck * paws.beat + (v.y - spine) * v.chest * .14 * paws.dip;
+            shade -= .28 * weight + .11 * v.chest * paws.dip;
             if ((s.load > .001 || s.lift > .001) && Math.abs(v.x - s.x) < .30 && Math.abs(v.y - s.y) < .47) {
                 const x = v.x - s.x, y = (v.y - s.y) * metric;
                 const along = x * s.axisX + y * s.axisY, across = -x * s.axisY + y * s.axisX;
@@ -1832,7 +1843,37 @@ const { OverheadCat } = (() => {
             }
             return hasRaised;
         }
-        draw(view, input, dt = 1 / 60) {
+        drawForelegs(g, view, palm) {
+            this.foregroundPaw = null;
+            const w = view.w, mid = view.y + .484 * view.h;
+            for (const side of [-1, 1]) {
+                const toe = this.motion.paws.pose(side, .038 - view.x / w, this.thickness, palm);
+                if (!toe) continue;
+                // Sample the same deformed mesh used by the coat and touch tests.
+                const v = .484 + side * .096;
+                const dx = this.surface.sample(this.xy, .335, v, 0) - toe.x;
+                const dy = (this.surface.sample(this.xy, .335, v, 1) - .484) * metric - toe.y;
+                const leg = {
+                    x: view.x + w * toe.x, y: mid + w * toe.y, side,
+                    angle: Math.atan2(dy, dx), pad: .035 * w,
+                    length: (Math.hypot(dx, dy) + .07) * w,
+                    height: (.108 + .015 * toe.press) * w, over: toe.over
+                };
+                foreleg ??= makeForeleg();
+                drawLeg(g, leg, foreleg);
+                if (toe.over) this.foregroundPaw = leg;
+            }
+        }
+        drawPawTip(g) {
+            const leg = this.foregroundPaw;
+            if (!leg) return;
+            pawTip ??= makePawTip(foreleg);
+            g.save();
+            g.globalAlpha = leg.over;
+            drawLeg(g, leg, pawTip);
+            g.restore();
+        }
+        draw(view, input, dt = 1 / 60, palm) {
             if (!this.surface.img)
                 return this.tip;
             dt = clamp(Number.isFinite(dt) ? dt : 1 / 60, .0001, .075);
@@ -1852,10 +1893,7 @@ const { OverheadCat } = (() => {
             g.clearRect(0, 0, this.canvas.width, this.canvas.height);
             g.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
             this.tailPhoto.draw(g, view, this.tail, this.socket);
-            if (this.motion.launch > 0) {
-                foreleg ??= makeForeleg();
-                drawForelegs(g, view, this.motion);
-            }
+            this.drawForelegs(g, view, palm);
             g.setTransform(1, 0, 0, 1, 0, 0);
             g.drawImage(this.body, 0, 0);
             this.move(this.weights(input?.u ?? s.x, input?.v ?? s.y), 0, o);
@@ -2240,6 +2278,11 @@ const { OverheadHand } = (() => {
             this.seat = { x: seatX, y: seatY, px: p.x, py: p.y, kitten: view.kitten };
             this.px += seatX * W;
             this.py += seatY * W;
+        }
+        palmPoint(view) {
+            // Follow the posed palm just above the wrist, without moving the pointer.
+            this.point(390, 454, this.q);
+            return { x: (this.q[0] - view.x) / view.w, y: (this.q[1] - view.y - .484 * view.h) / view.w };
         }
         contacts() {
             const pads = this.fingers.map((f, i) => {
@@ -2818,18 +2861,18 @@ const { Purr } = (() => {
             this.update(0, true);
             return this.enabled;
         }
-        update(value, immediate = false, sleeping = false, breath = 0) {
+        update(value, immediate = false, sleeping = false, breath = 0, beat = 0) {
             if (!this.context)
                 return;
             if (sleeping !== this.sleeping) {
                 this.sleeping = sleeping;
                 this.source.playbackRate.setTargetAtTime(sleeping ? .83 : 1, this.context.currentTime, .3);
             }
-            const volume = sleeping ? .34 + .145 * breath : .05 + .58 * value;
+            const volume = sleeping ? .34 + .145 * breath : .05 + (.58 + beat) * value;
             const target = this.enabled && !document.hidden ? volume : 0;
             if (immediate || Math.abs(target - (this.target ?? -1)) > .008) {
                 this.target = target;
-                this.gain.gain.setTargetAtTime(target, this.context.currentTime, immediate ? .10 : .24);
+                this.gain.gain.setTargetAtTime(target, this.context.currentTime, immediate || beat ? .10 : .24);
             }
         }
     }

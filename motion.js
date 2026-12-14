@@ -12,10 +12,11 @@ const CatActions = (() => {
         constructor() { this.cancel(); }
         cancel() {
             this.active = false;
-            this.elapsed = this.windup = this.launch = 0;
+            this.elapsed = this.windup = this.launch = this.miss = 0;
         }
         start(trait) {
             if (this.active) return false;
+            this.miss = 0;
             this.duration = [.58, .49, .66][trait];
             this.active = true;
             return true;
@@ -24,10 +25,13 @@ const CatActions = (() => {
             return this.active && this.elapsed >= this.duration && this.elapsed < this.duration + .54;
         }
         advance(dt, escaped = false) {
+            this.miss = Math.max(0, this.miss - dt / .48);
             if (!this.active) return false;
             const wasPreparing = this.elapsed < this.duration;
             if (wasPreparing && escaped) {
+                const tried = this.windup > .18;
                 this.cancel();
+                if (tried) this.miss = 1;
                 return false;
             }
             this.elapsed += dt;
@@ -44,9 +48,115 @@ const CatActions = (() => {
         }
     }
 
+    // Paw coordinates use the left edge and the spine as origins, in body-width units.
+    // The only action allowed to score remains Pounce.advance above.
+    class Forepaws {
+        constructor(random) {
+            this.random = random;
+            this.gentle = this.knead = this.phase = this.hugTime = this.wakeTime = 0;
+            this.tapTime = this.tap = this.launch = this.stretch = this.hug = 0;
+        }
+        update(dt, { active, sleeping, petting, u, v, rough, trait, watching,
+            nearby, aimX, aimY, windup, launch, miss }) {
+            const free = active && petting && !watching;
+            const gentle = free && u != null && rough < .22;
+            this.gentle = gentle ? this.gentle + dt : 0;
+            if (!gentle) this.triedHug = false;
+            if (!gentle || trait !== 0 || u > .29 || v > .78 || v < .47) {
+                this.hugTime = 0;
+            } else if (!this.triedHug && this.gentle > .85 && this.lastV < .57 && v >= .57) {
+                this.triedHug = true;
+                if (this.random() < .45) this.hugTime = .82;
+            }
+            this.lastV = v;
+            this.hugTime = Math.max(0, this.hugTime - dt);
+            this.hug = smooth((.82 - this.hugTime) / .2) * smooth(this.hugTime / .28);
+
+            const kneading = this.gentle > 1.45;
+            this.knead = free ? clamp(this.knead + dt * (kneading ? 2.5 : -3.5)) : 0;
+            this.phase = this.knead ? this.phase + dt * 2 * pi / (trait === 2 ? 1.48 : 1.18) : 0;
+            this.beat = Math.sin(this.phase) * this.knead * (1 - this.hug);
+            this.purr = .22 * this.beat;
+
+            if (this.asleep && !sleeping) this.wakeTime = 2.25;
+            this.asleep = sleeping;
+            this.wakeTime = free && u == null ? Math.max(0, this.wakeTime - dt) : 0;
+            const t = 2.25 - this.wakeTime;
+            this.stretch = smooth(t / .52) * smooth((1.98 - t) / .58);
+            this.dip = smooth((t - .36) / .48) * smooth((1.5 - t) / .58);
+            this.arch = smooth((t - .94) / .6) * smooth(this.wakeTime / .72);
+
+            this.launch = active && watching ? launch : 0;
+            if (!active || !watching || launch) {
+                this.tap = this.tapTime = 0;
+                return;
+            }
+            if (miss) {
+                // Finish the aborted swipe at the ring, then look up again.
+                this.side ??= aimY > 0 ? 1 : -1;
+                this.tap = Math.min(this.tap + dt * 8, .86 * smooth(miss / .82));
+                this.tapX = -.072;
+                this.tapY = 0;
+                this.tapTime = 0;
+            } else if (windup || nearby) {
+                if (!this.tapTime) this.side = aimY > 0 ? 1 : -1;
+                if (windup) {
+                    // Keep the same paw through anticipation, even mid-swat.
+                    this.tapTime = dt;
+                    this.tap = Math.max(this.tap - dt * 5, .7 * Math.sin(pi * windup) ** 2);
+                } else {
+                    const cycle = .72, previous = Math.floor(this.tapTime / cycle);
+                    this.tapTime += dt;
+                    const phase = this.tapTime % cycle;
+                    if (Math.floor(this.tapTime / cycle) !== previous) this.side *= -1;
+                    this.tap = smooth(phase / .23) * smooth((.61 - phase) / .28) *
+                        (this.tapTime < cycle ? .78 : 1);
+                }
+                this.tapX = Math.max(-.135, Math.min(.075, aimX + .269));
+                this.tapY = Math.max(-.14, Math.min(.14, aimY));
+            } else {
+                this.tap = Math.max(0, this.tap - dt * 5);
+                this.tapTime = 0;
+            }
+        }
+        pose(side, minX = -.16, thickness = 1, palm) {
+            let reach, x, y, press = 0, over = 0;
+            if (this.launch) {
+                reach = smooth(side < 0 ? this.launch : (this.launch - .12) / .88);
+                x = -.094 - side * .008;
+                y = side * .047;
+                over = side > 0 ? smooth((reach - .7) / .3) : 0;
+            } else if (this.tap && side === this.side) {
+                reach = this.tap;
+                x = this.tapX;
+                y = this.tapY + side * .024;
+                over = smooth((reach - .72) / .28);
+            } else {
+                const hug = side > 0 ? this.hug : 0;
+                reach = Math.max(this.knead, this.stretch, hug);
+                press = (.5 * this.knead + .5 * side * this.beat) * (1 - hug);
+                x = Math.max(.111, minX + .068) - .076 * press - .114 * this.stretch;
+                y = side * (.132 + .028 * press + .025 * (thickness - 1) - .027 * this.stretch);
+                if (hug && palm) {
+                    x += (palm.x - x) * hug;
+                    y += (palm.y - y) * hug;
+                    over = smooth(hug);
+                }
+            }
+            if (!reach) return null;
+            const arc = Math.sin(reach * pi);
+            return {
+                x: .236 + (Math.max(minX, x) - .236) * reach,
+                y: side * .056 * (1 - reach) + y * reach + side * .082 * arc,
+                press, over
+            };
+        }
+    }
+
     class CatMotion {
         constructor(random = Math.random) {
             this.random = random;
+            this.paws = new Forepaws(random);
             this.tailWait = 2 + random() * 2;
             this.tailAge = this.time = this.contact = this.rough = this.pace = 0;
             this.nuzzle = this.cheek = this.arch = this.lift = this.fold = 0;
@@ -56,7 +166,7 @@ const CatActions = (() => {
         }
         update(dt, { u, v = .49, forward = 0, trait = 0, busyTail = false,
             sleeping = false, reduced = false, windup = 0, launch = 0, watching = false,
-            aimX = -.3, aimY = 0, tailSpace = 1.2 }) {
+            aimX = -.3, aimY = 0, tailSpace = 1.2, petting = true, nearby = false, miss = 0 }) {
             this.time += dt;
             const active = !sleeping && !reduced;
             const stroking = active && u != null;
@@ -71,6 +181,8 @@ const CatActions = (() => {
             const decay = Math.exp(-dt / .15);
             this.pace = stroking ? this.pace * decay + Math.min(.15, travel) * (1 - decay) / dt : 0;
             this.rough = clamp(this.rough + dt * (this.pace > .85 ? 2.4 : -2.6));
+            this.paws.update(dt, { active, sleeping, petting, u, v, rough: this.rough,
+                trait, watching, nearby, aimX, aimY, windup, launch, miss });
             const blend = (value, goal, tau) => reduced ? 0 : follow(value, goal, dt, tau);
             this.fold = blend(this.fold, smooth((this.rough - .22) / .6), .1);
             const rub = this.contact * (trait === 2 ? 2.7 : 3.5);
@@ -91,7 +203,7 @@ const CatActions = (() => {
             const behind = smooth((aimX + .035) / .18);
             const bearing = Math.atan2(aimY + this.side * behind * .12, Math.max(.07, -aimX));
             const tracking = active && watching;
-            this.turn = blend(this.turn, tracking ? -.72 * Math.tanh(bearing / .82) : 0,
+            this.turn = blend(this.turn, tracking ? -.72 * Math.tanh(bearing / .82) * (1 - miss) : 0,
                 windup ? .075 : trait === 1 ? .09 : .13);
             this.trackBack = blend(this.trackBack, tracking ? behind : 0, .14);
             this.launch = active ? launch : 0;

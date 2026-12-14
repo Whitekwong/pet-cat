@@ -539,15 +539,15 @@
             handChange.reset();
         // The resting hand applies pressure too. Only deliberate contact triggers a response.
         const stroking = mode === 'stroke' && over && onBody && input && input.zone !== 'tail';
-        const catView = activities.companion.catView;
+        const catView = activities.companion.catView, action = activities.companion.action;
         cat.motion.update(dt, {
-            ...activities.companion.action,
+            ...action, petting: action.petting && !tail.stroke,
             u: stroking ? pad.u : null, v: pad.v, forward: vx,
             tailSpace: (catView.width - catView.x) / catView.w,
             busyTail: !!tail.stroke || !!tail.releaseAngles || cat.tailMoving(0),
             reduced: view.reduced, sleeping: cat.sleeping
         });
-        cat.draw(catView, input, dt);
+        cat.draw(catView, input, dt, cat.motion.paws.hug ? hand.palmPoint(view) : null);
         if (visible && tail.stroke)
             blend = poseHands(dt);
         if (tail.amount < .002 && !tail.stroke) {
@@ -599,10 +599,11 @@
                 ctx.restore();
             }
         }
+        if (cat.motion.paws.hug) cat.drawPawTip(ctx);
+        activities.companion.draw(ctx, cat);
         if (moonlit)
             drawMoonlight(ctx, view);
-        activities.companion.draw(ctx);
-        purr.update(input?.pressure ?? 0, false, cat.sleeping, cat.state.breath);
+        purr.update(input?.pressure ?? 0, false, cat.sleeping, cat.state.breath, cat.motion.paws.purr);
     }
     function frame(ms) {
         requestAnimationFrame(frame);

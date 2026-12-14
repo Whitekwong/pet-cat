@@ -146,3 +146,120 @@ test('a fly-by can escape before takeoff but moving the rod after contact cannot
     p.advance(.4);
     assert.equal(p.pinned, false);
 });
+
+test('gentle petting alternates paw pressure, shoulder weight and purr at different frame rates', () => {
+    for (const fps of [20, 60, 120]) {
+        const m = new CatMotion();
+        step(m, { u: .4 }, .9, fps);
+        assert.equal(m.paws.knead, 0);
+        let high = 0, low = 0;
+        for (let i = 0; i < fps * 3; i++) {
+            m.update(1 / fps, { u: .4 + .07 * Math.sin(i * 3 / fps) });
+            const p = m.paws;
+            if (Math.abs(p.beat) < .9) continue;
+            const upper = p.pose(-1), lower = p.pose(1);
+            assert.equal(Math.sign(upper.x - lower.x), Math.sign(p.beat));
+            assert.equal(Math.sign(lower.press - upper.press), Math.sign(p.beat));
+            high = Math.max(high, p.purr);
+            low = Math.min(low, p.purr);
+        }
+        assert.ok(high > .1 && low < -.1);
+        step(m, {}, .6, fps);
+        assert.equal(m.paws.pose(1), null);
+    }
+});
+
+test('rough rubbing, changing tools and reduced motion interrupt kneading', () => {
+    for (const input of [{ watching: true }, { sleeping: true }, { reduced: true }, { petting: false }]) {
+        const m = step(new CatMotion(), { u: .39 }, 3);
+        assert.ok(m.paws.knead > .9);
+        m.update(.02, input);
+        assert.equal(m.paws.knead, 0);
+        assert.equal(m.paws.purr, 0);
+    }
+    const m = new CatMotion();
+    for (let i = 0; i < 180; i++) m.update(1/60, { u: .4 + .17 * Math.sin(i / 3) });
+    assert.equal(m.paws.knead, 0);
+});
+
+test('only an affectionate cat occasionally hugs a retreating hand, never holding the input', () => {
+    for (const [trait, roll, hugs] of [[0, .1, true], [0, .95, false], [1, .1, false], [2, .1, false]]) {
+        const m = step(new CatMotion(() => roll), { u: .15, v: .48, trait }, 1.5);
+        assert.equal(m.paws.hug, 0);
+        step(m, { u: .15, v: .61, trait }, .25);
+        assert.equal(m.paws.hug > .8, hugs);
+        m.update(.01, {});
+        assert.equal(m.paws.hug, 0);
+    }
+});
+
+test('wake-up extends paws, lowers shoulders, arches the back and yields to input', () => {
+    const m = step(new CatMotion(), { sleeping: true });
+    const p = m.paws;
+    step(m, {}, .35);
+    assert.ok(p.stretch > .5 && !p.dip && !p.arch);
+    step(m, {}, .55);
+    assert.ok(p.dip > .9 && !p.arch);
+    step(m, {}, .6);
+    assert.ok(p.arch > .85 && p.stretch > .5);
+    step(m, {}, 1);
+    assert.equal(p.pose(-1), null);
+    for (const input of [{ u: .5 }, { watching: true }, { petting: false }, { reduced: true }]) {
+        step(m, { sleeping: true });
+        step(m, {}, .5);
+        m.update(.02, input);
+        assert.equal(p.stretch, 0);
+        assert.equal(p.arch, 0);
+    }
+});
+
+test('a nearby feather gets a tentative tap then alternating swats, a miss re-aims without a catch', () => {
+    const m = new CatMotion(), p = new Pounce(), taps = [];
+    const wand = { watching: true, nearby: true, aimX: -.32, aimY: -.09 };
+    let previous = 0;
+    for (let i = 0; i < 150; i++) {
+        m.update(1/60, wand);
+        const side = m.paws.pose(-1) ? -1 : m.paws.pose(1) ? 1 : 0;
+        if (side && !previous) taps.push(side);
+        if (side) assert.equal(m.paws.pose(-side), null);
+        previous = side;
+    }
+    assert.deepEqual(taps.slice(0, 3), [-1, 1, -1]);
+    p.start(0);
+    p.advance(.38);
+    assert.equal(p.advance(.02, true), false);
+    assert.ok(p.miss > 0);
+    step(m, { ...wand, nearby: false, miss: p.miss }, .12);
+    assert.ok(m.paws.pose(-1) || m.paws.pose(1));
+    assert.equal(p.advance(1), false);
+    assert.equal(p.miss, 0);
+    step(m, { watching: true }, .6);
+    assert.equal(m.paws.pose(-1), null);
+    assert.equal(m.paws.pose(1), null);
+});
+
+test('one approach charges once even after alternating taps, with or without motion', () => {
+    const { Companion, Lure } = require('../care.js');
+    for (const reduced of [false, true]) {
+        const cat = new Companion(), lure = new Lure(), p = new Pounce(), m = new CatMotion();
+        let hearts = 0;
+        function approach(distance, frames) {
+            for (let i = 0; i < frames; i++) {
+                if (lure.approach(distance) && !p.active) p.start(cat.trait);
+                if (p.advance(.05, lure.armed)) hearts += cat.pounce();
+                m.update(.05, { watching: true, nearby: distance > 1 && distance < 1.9, reduced,
+                    launch: p.launch, windup: p.windup, miss: p.miss });
+                if (reduced) {
+                    assert.equal(m.paws.pose(-1), null);
+                    assert.equal(m.paws.pose(1), null);
+                }
+            }
+        }
+        approach(1.8, 42);
+        approach(.8, 6);
+        approach(2, 12);
+        assert.deepEqual([hearts, cat.food, cat.energy], [0, 45, 80]);
+        approach(.4, 80);
+        assert.deepEqual([hearts, cat.food, cat.energy], [1, 40, 66]);
+    }
+});
