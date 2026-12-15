@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#fbf5ec">
-  <title>摸摸猫 v2.3</title>
+  <title>摸摸猫 v2.4</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <script defer src="assets/model.js"></script>
   <script defer src="coat.js"></script>
   <script defer src="motion.js"></script>
+  <script defer src="poses.js"></script>
   <script defer src="cat.js"></script>
   <script defer src="play.js"></script>
   <script defer src="care.js"></script>
@@ -40,6 +41,9 @@
     <div class="stage" tabindex="0" role="application" aria-label="抚摸猫咪" aria-describedby="guide" aria-keyshortcuts="Space Enter H R T">
       <canvas id="scene" aria-hidden="true"></canvas>
       <div id="care" hidden>
+        <button id="mint" title="猫薄荷小鱼（N）" aria-label="玩猫薄荷小鱼" aria-keyshortcuts="N">
+          <img src="assets/mint.svg" draggable="false" alt="">
+        </button>
         <div id="vitals">
           <button id="personality" aria-expanded="false" aria-controls="traits" title="切换猫咪性格">
             <svg><use href="#kitten"/></svg><b></b><svg class="chevron"><use href="#down"/></svg>

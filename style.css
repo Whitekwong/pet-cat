@@ -145,6 +145,11 @@ main.wide { position:fixed; inset:0; z-index:2; }
 
 /* Everyday care shares the scene with the cat. Only the controls intercept input. */
 #care { position:absolute; inset:0; pointer-events:none; }
+#mint { position:absolute; pointer-events:auto; translate:-50% -50%; width:clamp(46px,8%,92px); aspect-ratio:1; border-radius:50%; filter:drop-shadow(2px 5px 3px #40261555); }
+#mint img { width:100%; pointer-events:none; }
+#mint:hover img,#mint:focus-visible img { filter:brightness(1.13); }
+#mint.resting { opacity:.72; }
+.night #mint { filter:brightness(.73) drop-shadow(2px 5px 3px #0a101e66); }
 #care svg { stroke:none; }
 #care button svg { width:29px; height:29px; }
 #vitals,#tools,#meals {
@@ -188,6 +193,7 @@ main.wide { position:fixed; inset:0; z-index:2; }
 #dream span { animation:drift 3.8s ease-in-out infinite; }
 #dream span:nth-child(2) { margin-bottom:.4em; font-size:1.2em; animation-delay:-.45s; }
 #dream span:last-child { margin-bottom:.8em; font-size:1.35em; animation-delay:-.9s; }
+#dream.still span { animation:none; }
 @keyframes drift { 0%,100% { opacity:.6; translate:0 3px; } 50% { opacity:1; translate:0 -5px; } }
 @media (max-width:700px), (max-height:560px) {
   #vitals { left:8px; top:9px; height:37px; padding:0 10px 0 3px; gap:9px; font-size:.76rem; }

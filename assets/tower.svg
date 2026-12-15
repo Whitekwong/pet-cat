@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <defs>
+    <linearGradient id="wood" x2=".12" y2="1">
+      <stop stop-color="#fff0ce"/><stop offset=".5" stop-color="#e6bd88"/><stop offset="1" stop-color="#ba875e"/>
+    </linearGradient>
+    <linearGradient id="sisal">
+      <stop stop-color="#b08156"/><stop offset=".34" stop-color="#ffe0b6"/><stop offset=".8" stop-color="#c19062"/><stop offset="1" stop-color="#89603e"/>
+    </linearGradient>
+    <pattern id="rope" width="48" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-6)">
+      <path d="M0 1H48" stroke="#795538" stroke-opacity=".65" stroke-width="1.4"/>
+      <path d="M0 3H48" stroke="#ffe4b9" stroke-width="1" stroke-opacity=".6"/>
+    </pattern>
+    <radialGradient id="cushion" cy=".58" r=".58">
+      <stop stop-color="#c28a5e"/><stop offset=".58" stop-color="#d8a875"/><stop offset=".85" stop-color="#ffebc9"/><stop offset="1" stop-color="#d49665"/>
+    </radialGradient>
+    <radialGradient id="hole" cy=".8"><stop stop-color="#805137"/><stop offset="1" stop-color="#3e2923"/></radialGradient>
+    <radialGradient id="shadow"><stop stop-color="#4d220e" stop-opacity=".65"/><stop offset="1" stop-color="#58280e" stop-opacity="0"/></radialGradient>
+  </defs>
+  <ellipse cx="126" cy="200" rx="114" ry="38" fill="url(#shadow)"/>
+  <rect x="31" y="163" width="177" height="49" rx="21" fill="#87563c"/>
+  <rect x="31" y="155" width="177" height="48" rx="21" fill="url(#wood)" stroke="#f3d4ae" stroke-width="3"/>
+  <ellipse cx="156" cy="175" rx="49" ry="15" fill="url(#shadow)"/>
+  <path d="M143 49H176V172Q160 182 143 172Z" fill="url(#sisal)"/>
+  <path d="M143 49H176V172Q160 182 143 172Z" fill="url(#rope)"/>
+  <rect x="48" y="107" width="95" height="77" rx="20" fill="url(#wood)" stroke="#b58058" stroke-width="2"/>
+  <path d="M69 168Q65 151 72 140L70 127L84 133Q95 129 105 133L118 126L116 141Q125 153 119 168Q96 183 69 168Z" fill="url(#hole)" stroke="#ffe1bd" stroke-width="3"/>
+  <rect x="34" y="84" width="118" height="37" rx="18" fill="#a16c4d"/>
+  <rect x="34" y="78" width="118" height="33" rx="18" fill="url(#wood)" stroke="#f8d8af" stroke-width="3"/>
+  <path d="M111 32V56C111 82 211 82 211 56V32" fill="url(#wood)" stroke="#be855b" stroke-width="2"/>
+  <ellipse cx="161" cy="33" rx="51" ry="23" fill="url(#cushion)" stroke="#ffebcb" stroke-width="4"/>
+  <path d="M191 64Q191 84 198 101" stroke="#815a41" stroke-width="2" fill="none"/>
+  <circle cx="199" cy="106" r="12" fill="#bb7955"/><circle cx="197" cy="103" r="10" fill="#de9771"/><circle cx="194" cy="100" r="4" fill="#ffd6ac"/>
+</svg>

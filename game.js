@@ -56,14 +56,15 @@
     const activities = createActivities(stage, () => { if (ready) end(); }, async coat => {
         const [body, tail] = await Promise.all(['body', 'tail'].map(name => loadModelLayer(name, coat)));
         end();
-        setFur(body, tail);
+        setFur(body, tail, coat);
         layout();
     }, (direction, happy, combo) => {
         cat.look = direction;
         if (happy) cat.delight = 1;
         if (combo) purr.chime(combo);
     });
-    function setFur(body, tail) {
+    function setFur(body, tail, coat = activities.coat) {
+        cat.coat = coat;
         cat.setCat(body, tail, Math.max(850, Math.min(1152, Math.round(view.baseW * view.dpr))));
     }
     function setOpen(open) {
@@ -153,11 +154,14 @@
         vy = 0;
         setOver(true);
     }
+    const tower = new Image();
+    tower.src = 'assets/tower.svg';
     async function init() {
         retry.hidden = true;
         try {
             const [background, open, grip, body, tail] = await Promise.all(['room', 'hand', 'grip', 'body', 'tail']
                 .map(name => loadModelLayer(name, activities.coat)));
+            await tower.decode();
             room = background;
             hand = new OverheadHand().load(open);
             tailHand = new TailHand().load(grip);
@@ -547,7 +551,9 @@
             busyTail: !!tail.stroke || !!tail.releaseAngles || cat.tailMoving(0),
             reduced: view.reduced, sleeping: cat.sleeping
         });
+        cat.toyPoint = activities.companion.positionToy(cat.motion);
         cat.draw(catView, input, dt, cat.motion.paws.hug ? hand.palmPoint(view) : null);
+        activities.companion.positionProps(cat);
         if (visible && tail.stroke)
             blend = poseHands(dt);
         if (tail.amount < .002 && !tail.stroke) {
@@ -556,6 +562,8 @@
         }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.drawImage(room, view.roomX, view.roomY, view.roomW, view.roomH);
+        const tree = Math.min(w * .21, h * .34);
+        ctx.drawImage(tower, w - tree - Math.max(42, w * .065), h * .006, tree, tree);
         const sw = shadow.width, sh = shadow.height;
         shadowCtx.clearRect(0, 0, sw, sh);
         shadowCtx.filter = 'blur(' + Math.max(.8, view.w * .00135) + 'px)';
@@ -617,7 +625,7 @@
             return;
         const dt = last ? clamp(elapsed / 1000, .001, .075) : 1 / 60;
         view.reduced = reducedMotion();
-        activities.companion.tick(dt, cat);
+        activities.companion.tick(dt, cat, mode === 'stroke' && over);
         last = ms;
         move(dt);
         paint(dt);

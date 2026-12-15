@@ -57,7 +57,7 @@ const CatActions = (() => {
             this.tapTime = this.tap = this.launch = this.stretch = this.hug = 0;
         }
         update(dt, { active, sleeping, petting, u, v, rough, trait, watching,
-            nearby, aimX, aimY, windup, launch, miss }) {
+            nearby, aimX, aimY, windup, launch, miss, stretch }) {
             const free = active && petting && !watching;
             const gentle = free && u != null && rough < .22;
             this.gentle = gentle ? this.gentle + dt : 0;
@@ -81,10 +81,10 @@ const CatActions = (() => {
             if (this.asleep && !sleeping) this.wakeTime = 2.25;
             this.asleep = sleeping;
             this.wakeTime = free && u == null ? Math.max(0, this.wakeTime - dt) : 0;
-            const t = 2.25 - this.wakeTime;
+            const t = stretch == null ? 2.25 - this.wakeTime : 2.25 * stretch;
             this.stretch = smooth(t / .52) * smooth((1.98 - t) / .58);
             this.dip = smooth((t - .36) / .48) * smooth((1.5 - t) / .58);
-            this.arch = smooth((t - .94) / .6) * smooth(this.wakeTime / .72);
+            this.arch = smooth((t - .94) / .6) * smooth((2.25 - t) / .72);
 
             this.launch = active && watching ? launch : 0;
             if (!active || !watching || launch) {
@@ -162,11 +162,15 @@ const CatActions = (() => {
             this.nuzzle = this.cheek = this.arch = this.lift = this.fold = 0;
             this.wiggle = this.crouch = this.attention = this.tailDrive = 0;
             this.turn = this.launch = this.trackBack = 0;
+            this.roll = this.belly = this.relaxed = this.restTime = 0;
+            this.curl = this.dream = this.toy = this.wash = this.bat = this.lick = 0;
+            this.lean = this.twitch = this.wipe = this.chestLick = 0;
             this.side = -1;
         }
         update(dt, { u, v = .49, forward = 0, trait = 0, busyTail = false,
             sleeping = false, reduced = false, windup = 0, launch = 0, watching = false,
-            aimX = -.3, aimY = 0, tailSpace = 1.2, petting = true, nearby = false, miss = 0 }) {
+            aimX = -.3, aimY = 0, tailSpace = 1.2, petting = true, nearby = false, miss = 0,
+            activity = null, progress = 0 }) {
             this.time += dt;
             const active = !sleeping && !reduced;
             const stroking = active && u != null;
@@ -181,9 +185,34 @@ const CatActions = (() => {
             const decay = Math.exp(-dt / .15);
             this.pace = stroking ? this.pace * decay + Math.min(.15, travel) * (1 - decay) / dt : 0;
             this.rough = clamp(this.rough + dt * (this.pace > .85 ? 2.4 : -2.6));
+            if (!active || stroking || watching) activity = null;
             this.paws.update(dt, { active, sleeping, petting, u, v, rough: this.rough,
-                trait, watching, nearby, aimX, aimY, windup, launch, miss });
+                trait, watching, nearby, aimX, aimY, windup, launch, miss,
+                stretch: activity === 'stretch' ? progress : null });
             const blend = (value, goal, tau) => reduced ? 0 : follow(value, goal, dt, tau);
+            // Hold the last relaxed pose for a little while after the hand leaves.
+            this.restTime = stroking ? 0 : this.restTime + dt;
+            const relax = active && petting && !watching && !activity && this.rough < .22;
+            if (!relax || this.restTime > (this.roll ? 4 : .55)) this.relaxed = 0;
+            else if (stroking) this.relaxed = Math.min(8, this.relaxed + dt);
+            const settle = (value, target) => reduced ? 0 : Math.max(value - dt * 2.8, target);
+            this.roll = settle(this.roll, smooth((this.relaxed - 3.4) / 1.35));
+            this.belly = settle(this.belly, smooth((this.relaxed - 6) / 1.65));
+            this.curl = reduced ? 0 : clamp(this.curl + dt * (sleeping ? .7 : -2.5));
+            this.dream = sleeping ? this.dream + dt : 0;
+            this.twitch = this.curl * Math.max(0, Math.sin(this.dream * 1.03 - 2.7)) ** 80;
+
+            const envelope = smooth(progress * 5) * smooth((1 - progress) * 5);
+            const toy = activity === 'sniff' || activity === 'rub' || activity === 'bat';
+            this.toy = blend(this.toy, toy ? envelope : 0, .065);
+            this.bat = activity === 'bat' ? this.toy * Math.sin(4 * pi * progress) ** 4 : 0;
+            this.wash = blend(this.wash, activity === 'groom' ? envelope : 0, .085);
+            this.lick = this.wash * Math.sin(progress * pi * 7) ** 4;
+            this.chestLick = blend(this.chestLick, activity === 'groom'
+                ? envelope * (1 - smooth((progress - .24) / .14)) : 0, .085);
+            this.wipe = this.wash * smooth((progress - .45) * 8) * Math.sin(progress * pi * 4) ** 2;
+            const sniff = activity === 'sniff' ? .012 * Math.sin(progress * pi * 12) : 0;
+            this.lean = this.toy * (.044 + sniff) - .026 * this.bat;
             this.fold = blend(this.fold, smooth((this.rough - .22) / .6), .1);
             const rub = this.contact * (trait === 2 ? 2.7 : 3.5);
             const affection = trait === 0 ? 1 : .74;
@@ -203,7 +232,10 @@ const CatActions = (() => {
             const behind = smooth((aimX + .035) / .18);
             const bearing = Math.atan2(aimY + this.side * behind * .12, Math.max(.07, -aimX));
             const tracking = active && watching;
-            this.turn = blend(this.turn, tracking ? -.72 * Math.tanh(bearing / .82) * (1 - miss) : 0,
+            const glance = activity === 'look' ? .51 * envelope * Math.sin(progress * pi * 2) : 0;
+            const rubToy = activity === 'rub' ? .24 * Math.sin(progress * pi * 5) : 0;
+            const idleTurn = glance + this.toy * (.33 + rubToy) - .38 * this.wash;
+            this.turn = blend(this.turn, tracking ? -.72 * Math.tanh(bearing / .82) * (1 - miss) : idleTurn,
                 windup ? .075 : trait === 1 ? .09 : .13);
             this.trackBack = blend(this.trackBack, tracking ? behind : 0, .14);
             this.launch = active ? launch : 0;

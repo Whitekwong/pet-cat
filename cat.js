@@ -1110,6 +1110,10 @@ const { TailPhoto } = (() => {
                 const c = this.ink;
                 const region = { x: -this.left * d, y: -this.top * d, w: W * d };
                 if (region.w <= photoWidth) {
+                    // Bilinear filtering can pick up the pixel just outside a
+                    // smaller crop after curling up or resizing the cat.
+                    c.setTransform(1, 0, 0, 1, 0, 0);
+                    c.clearRect(0, 0, this.photo.width, this.photo.height);
                     let buffer = this.buffer;
                     if (!buffer || neededW > buffer.width || neededH > buffer.height) {
                         const w = Math.ceil(Math.max(neededW, buffer?.width ?? 0) / 64) * 64;
@@ -1182,7 +1186,7 @@ const { TailSocket } = (() => {
                 this.wedge.push({ j: 2 * j, i, f, d, w, x, y: Y });
             }
         }
-        update(surface, xy, light) {
+        update(surface, xy, light, curl) {
             this.surface = surface;
             this.raw.set(xy);
             this.bound = xy;
@@ -1191,7 +1195,7 @@ const { TailSocket } = (() => {
             for (let i = 0; i < 9; i++)
                 frame(nodes, i, false, N[i]);
             for (const p of this.wedge) {
-                const { j, i, f, d, w } = p, g = 1 - f, a = nodes[i], b = nodes[i + 1];
+                const { j, i, f, d } = p, w = p.w * (1 - curl), g = 1 - f, a = nodes[i], b = nodes[i + 1];
                 const dx = (a.u - a.x) * g + (b.u - b.x) * f + d * ((N[i].x - R[i].x) * g + (N[i + 1].x - R[i + 1].x) * f);
                 const dy = (a.v - a.y) * g + (b.v - b.y) * f + d * ((N[i].y - R[i].y) * g + (N[i + 1].y - R[i + 1].y) * f);
                 xy[j] += w * (p.x + dx - xy[j]);
@@ -1429,7 +1433,6 @@ const { OverheadCat } = (() => {
                 return;
             this.thickness = next;
             this.outline?.fitNeck(this);
-            this.surface.inverseIterations = next > 1.22 || next < .8 ? 7 : 3;
             if (this.hasMesh)
                 for (let i = 0; i < this.vertices.length; i++)
                     this.xy[2 * i + 1] += delta * this.vertices[i].spread;
@@ -1466,6 +1469,13 @@ const { OverheadCat } = (() => {
             return u < .282 ? 'head' : 'back';
         }
         unmap(u, v) {
+            // The turning face covers more area than the tucked ears below it.
+            if (this.hasMesh && this.faceAmount > .5) {
+                const dx = u - this.surface.sample(this.xy, .17, .49, 0);
+                const dy = v - this.surface.sample(this.xy, .17, .49, 1);
+                if (Math.hypot(dx, dy * metric) < .098)
+                    return { u: .17 + dx * .76, v: .49 + dy * .74, zone: 'head' };
+            }
             const scale = this.thickness === 1 ? 1 : this.widthScale(u);
             let x = u, y = scale === 1 ? v : spine + (v - spine) / scale;
             if (!this.hasMesh || u < 0 || v < 0 || u > 1 || v > 1)
@@ -1668,7 +1678,7 @@ const { OverheadCat } = (() => {
             s.earTurn2 -= .24 * twitch - .3 * this.gaze;
             const m = this.motion;
             const ears = .47 * m.fold + .17 * m.nuzzle - .21 * m.attention;
-            s.earTurn1 += ears + 1.6 * m.cheek;
+            s.earTurn1 += ears + 1.6 * m.cheek + .3 * m.twitch;
             s.earTurn2 -= ears - 1.6 * m.cheek;
             s.headAngle -= 1.4 * m.cheek;
             s.headAngle -= .29 * this.gaze;
@@ -1726,6 +1736,23 @@ const { OverheadCat } = (() => {
                 return base + (tail.restsAbove ? -turn : turn) * smooth(.015, .945, k);
             });
         }
+        tuckTail() {
+            const curl = this.motion.curl, tail = this.tail;
+            if (!curl || tail.stroke) return;
+            // Carry the root with the rump. Bend the chain around the sleeping
+            // cat, preserving the original length of each textured segment.
+            let x = this.surface.sample(this.xy, tail.root.x, tail.root.y / metric, 0) - .024 * curl;
+            let y = this.surface.sample(this.xy, tail.root.x, tail.root.y / metric, 1) * metric;
+            for (const n of tail.nodes) {
+                const k = n.arc / tail.length;
+                const angle = 1.04 + 1.94 * smooth(0, .34, k) + .36 * smooth(.66, 1, k);
+                n.angle += curl * (angle - n.angle);
+                n.u = x;
+                n.v = y;
+                x += n.length * Math.cos(n.angle);
+                y += n.length * Math.sin(n.angle);
+            }
+        }
         move(v, trail, out) {
             const s = this.state, rx = v.x - .269, ry = (v.y - .484) * metric;
             let dx = v.head * (rx * s.headC - ry * s.headS - .0015 * s.head);
@@ -1763,6 +1790,17 @@ const { OverheadCat } = (() => {
             dx -= .19 * weight + v.front * (.018 * paws.knead + .038 * paws.dip + .027 * paws.tap);
             dy += .022 * v.neck * paws.beat + (v.y - spine) * v.chest * .14 * paws.dip;
             shade -= .28 * weight + .11 * v.chest * paws.dip;
+            dx += (.46 - v.x) * .40 * m.curl - m.lean * v.neck;
+            dy += (.17 * v.front + .093 * v.hips - .113 * v.chest - .047) * m.curl;
+            dy += (v.y - spine) * (.13 * m.curl + .11 * m.belly) * v.back;
+            dy -= .052 * m.roll * (1 - m.belly) * v.back;
+            dx += v.head * (.032 * m.roll + .014 * m.lick + .055 * m.chestLick);
+            dy += v.neck * (.041 * m.roll + .028 * m.lick);
+            // Tuck the photographed crown beneath the rotated face.
+            const tuck = this.faceAmount * (1 - smooth(.16, .30, v.x));
+            dy -= (v.y - .49) * .52 * tuck;
+            dx += ((.17 - v.x) * .25 + .046 * m.wash * (1 - v.head)) * tuck;
+            shade += v.back * (.09 * m.belly - .048 * m.roll);
             if ((s.load > .001 || s.lift > .001) && Math.abs(v.x - s.x) < .30 && Math.abs(v.y - s.y) < .47) {
                 const x = v.x - s.x, y = (v.y - s.y) * metric;
                 const along = x * s.axisX + y * s.axisY, across = -x * s.axisY + y * s.axisX;
@@ -1847,7 +1885,12 @@ const { OverheadCat } = (() => {
             this.foregroundPaw = null;
             const w = view.w, mid = view.y + .484 * view.h;
             for (const side of [-1, 1]) {
-                const toe = this.motion.paws.pose(side, .038 - view.x / w, this.thickness, palm);
+                const m = this.motion;
+                const toe = side < 0 && m.bat > .001 && this.toyPoint ? {
+                    x: .228 + (this.toyPoint.x - .228) * m.bat,
+                    y: -.061 + (this.toyPoint.y + .061) * m.bat - .074 * Math.sin(Math.PI * m.bat),
+                    press: 0, over: 0
+                } : m.paws.pose(side, .038 - view.x / w, this.thickness, palm);
                 if (!toe) continue;
                 // Sample the same deformed mesh used by the coat and touch tests.
                 const v = .484 + side * .096;
@@ -1860,7 +1903,9 @@ const { OverheadCat } = (() => {
                     height: (.108 + .015 * toe.press) * w, over: toe.over
                 };
                 foreleg ??= makeForeleg();
+                g.globalAlpha = 1 - m.roll;
                 drawLeg(g, leg, foreleg);
+                g.globalAlpha = 1;
                 if (toe.over) this.foregroundPaw = leg;
             }
         }
@@ -1879,9 +1924,13 @@ const { OverheadCat } = (() => {
             dt = clamp(Number.isFinite(dt) ? dt : 1 / 60, .0001, .075);
             this.tick(dt, input, view.reduced);
             this.tailPose(dt, view.reduced);
+            // Fold the old ear silhouette before the front-facing ears appear.
+            this.faceAmount = smooth(0, .43, Math.max(this.motion.roll, this.motion.curl, this.motion.wash));
             const s = this.state, o = this.out;
             const hasRaised = this.furMesh(input, dt);
-            this.socket.update(this.surface, this.xy, this.light);
+            this.tuckTail();
+            this.socket.update(this.surface, this.xy, this.light, this.motion.curl);
+            this.surface.inverseIterations = this.motion.curl || this.thickness > 1.22 ? 7 : 3;
             this.hasMesh = true;
             this.surface.draw(view, this.xy, this.light, this.raised, hasRaised, !input && this.tailMoving(0));
             if (this.canvas.width !== this.body.width || this.canvas.height !== this.body.height) {
@@ -1896,6 +1945,17 @@ const { OverheadCat } = (() => {
             this.drawForelegs(g, view, palm);
             g.setTransform(1, 0, 0, 1, 0, 0);
             g.drawImage(this.body, 0, 0);
+            g.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+            CatPoses.draw(g, view, this);
+            if (this.motion.curl > .42) {
+                g.save();
+                g.globalAlpha = smooth(.42, .94, this.motion.curl);
+                g.shadowColor = '#47291366';
+                g.shadowBlur = view.w * .011;
+                g.shadowOffsetY = view.w * .005;
+                this.tailPhoto.draw(g, view, this.tail, this.socket);
+                g.restore();
+            }
             this.move(this.weights(input?.u ?? s.x, input?.v ?? s.y), 0, o);
             const tip = this.tip;
             tip.u = o[0];

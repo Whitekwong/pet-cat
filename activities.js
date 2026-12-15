@@ -7,7 +7,7 @@ function createActivities(stage, stopPetting, changeCoat, react) {
     const round = get('round'), bug = get('bug'), board = get('scoreboard');
     const meter = wish.querySelector('i'), modes = document.querySelectorAll('[data-mode]');
     const guide = {
-        free: '慢慢摸头或顺背，等它伸爪踩奶<span><kbd>H</kbd> 摸头　<kbd>空格</kbd> 顺背　<kbd>R</kbd> 揉尾根　<kbd>T</kbd> 捋尾巴</span>',
+        free: '轻抚到翻肚皮，点绿色小鱼玩猫薄荷<span><kbd>H</kbd> 摸头　<kbd>空格</kbd> 顺背　<kbd>R</kbd> 揉尾根　<kbd>T</kbd> 捋尾巴　<kbd>N</kbd> 小鱼</span>',
         wish: '跟着气泡抚摸，完成一轮多得 3 颗心<span><kbd>H</kbd> 头　<kbd>空格</kbd> 背　<kbd>T</kbd> 尾巴</span>',
         hunt: '点萤火虫，粉色 3 分，5 连中加 2 分<span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> 对应左、中、右</span>'
     };

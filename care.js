@@ -7,10 +7,12 @@ const CatCare = (() => {
         { name: '鲜虾', fill: 20, icon: 'shrimp' }
     ];
     const traits = [
-        { name: '黏人', detail: '随心摸时，每攒 3 颗心多送 1 颗', cost: 14, recovery: 4 },
-        { name: '活泼', detail: '玩逗猫棒更耐久，追羽毛更积极', cost: 9, recovery: 4 },
-        { name: '贪睡', detail: '更快入睡，睡觉时精力恢复得更快', cost: 14, recovery: 7 }
+        { name: '黏人', detail: '每攒 3 颗抚摸爱心多送 1 颗，喜欢蹭玩具', cost: 14, recovery: 4, napBelow: 60, delay: 36, toy: 'rub' },
+        { name: '活泼', detail: '玩逗猫棒更耐久，喜欢拍玩具', cost: 9, recovery: 4, napBelow: 50, delay: 48, toy: 'bat' },
+        { name: '贪睡', detail: '更快入睡，恢复更快，喜欢闻玩具', cost: 14, recovery: 7, napBelow: 70, delay: 24, toy: 'sniff' }
     ];
+    const durations = { look: 3.8, stretch: 2.25, groom: 4.8, rub: 3.4, bat: 2.6, sniff: 3 };
+    const idleActions = ['look', 'groom', 'stretch'];
     const bounded = (n, fallback) => Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : fallback;
 
     class Companion {
@@ -21,21 +23,46 @@ const CatCare = (() => {
             this.food = bounded(saved?.food, 45);
             this.energy = bounded(saved?.energy, 80);
             this.sleeping = saved?.sleeping === true;
-            this.idle = 0;
+            // Old saves cannot distinguish a nap from a player's choice to sleep.
+            this.autoNap = this.sleeping && saved?.autoNap === true;
+            this.idleIndex = this.cooldown = 0;
+            this.interact();
             this.pets = 0;
         }
         save() {
-            const { trait, food, energy, sleeping } = this;
-            return { trait, food, energy, sleeping };
+            const { trait, food, energy, sleeping, autoNap } = this;
+            return { trait, food, energy, sleeping, autoNap };
         }
         get profile() { return traits[this.trait]; }
         get full() { return Math.round(this.food) >= 95; }
         get tired() { return this.energy < this.profile.cost; }
-        interact() { this.idle = 0; }
+        interact() {
+            this.idle = this.elapsed = 0;
+            this.activity = null;
+            this.nextIdle = 6;
+        }
+        sleep(automatic = false) {
+            this.interact();
+            this.sleeping = true;
+            this.autoNap = automatic;
+        }
         wake() {
-            this.sleeping = false;
+            this.sleeping = this.autoNap = false;
             this.interact();
         }
+        groom() {
+            if (this.sleeping) return;
+            this.interact();
+            this.activity = 'groom';
+        }
+        catnip() {
+            if (this.sleeping || this.cooldown > 0) return null;
+            this.interact();
+            this.cooldown = 9;
+            this.activity = this.profile.toy;
+            return this.activity;
+        }
+        get progress() { return this.activity ? this.elapsed / durations[this.activity] : 0; }
         pet() {
             this.interact();
             return this.trait === 0 && ++this.pets % 3 === 0 ? 1 : 0;
@@ -54,15 +81,29 @@ const CatCare = (() => {
             this.food -= 5;
             return 1;
         }
-        advance(seconds, allowNap = true) {
+        advance(seconds, allowNap = true, allowIdle = allowNap) {
+            this.cooldown = Math.max(0, this.cooldown - seconds);
             if (this.sleeping) {
                 this.energy = Math.min(100, this.energy + seconds * this.profile.recovery);
+                if (this.autoNap && this.energy >= 100) this.wake();
                 return;
             }
             this.idle = allowNap ? this.idle + seconds : 0;
-            const delay = this.tired || this.full ? 10 : this.trait === 2 ? 30 : 75;
-            if (this.idle >= delay) this.sleeping = true;
             this.food = Math.max(0, this.food - seconds / 6);
+            if (this.energy < this.profile.napBelow && this.idle >= (this.tired ? 10 : this.profile.delay)) {
+                this.sleep(true);
+                return;
+            }
+            if (this.activity) {
+                this.elapsed += seconds;
+                if (this.elapsed >= durations[this.activity]) {
+                    this.activity = null;
+                    this.nextIdle = this.idle + 7;
+                }
+            } else if (allowIdle && this.idle >= this.nextIdle) {
+                this.activity = idleActions[this.idleIndex++ % idleActions.length];
+                this.elapsed = 0;
+            }
         }
     }
 

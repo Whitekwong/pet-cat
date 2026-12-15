@@ -5,6 +5,7 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
     const get = id => document.getElementById(id);
     const care = get('care'), panel = get('traits'), personality = get('personality');
     const tools = get('tools'), meals = get('meals'), dish = get('dish');
+    const mint = get('mint');
     // Reuse the toolbar artwork in the scene so a paw can cover the feather.
     const plume = new Image();
     plume.src = 'data:image/svg+xml,' + encodeURIComponent(
@@ -98,10 +99,11 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         tools.hidden = tool === 'feed';
         meals.hidden = tool !== 'feed';
         get('dream').hidden = !pet.sleeping;
+        mint.hidden = tool !== 'pet';
         dish.hidden = !eating;
         get('guide').innerHTML = guides[tool];
         stage.setAttribute('aria-label', { pet: '抚摸猫咪', feed: '喂猫咪', wand: '挥动逗猫棒', sleep: '叫醒猫咪' }[tool]);
-        stage.setAttribute('aria-keyshortcuts', { pet: 'Space Enter H R T', feed: '1 2 3 Escape',
+        stage.setAttribute('aria-keyshortcuts', { pet: 'Space Enter H R T N', feed: '1 2 3 Escape',
             wand: 'ArrowLeft ArrowRight ArrowUp ArrowDown Space Escape', sleep: 'Space Enter' }[tool]);
     }
     function resetWand() {
@@ -121,7 +123,7 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         pointer = null;
         sweep = 0;
     }
-    function choose(next, focus = true) {
+    function choose(next, focus = true, automatic = false) {
         stopPetting();
         release();
         showProfiles(false);
@@ -129,7 +131,7 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         eating = 0;
         pounce.cancel();
         tool = next;
-        if (tool === 'sleep') pet.sleeping = true;
+        if (tool === 'sleep') pet.sleep(automatic);
         else pet.wake();
         if (tool === 'wand') resetWand();
         react(0, false);
@@ -141,6 +143,15 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         button.onclick = () => choose(tool === button.dataset.tool ? 'pet' : button.dataset.tool);
     }
     get('backToPet').onclick = () => choose('pet');
+    mint.onclick = () => {
+        if (blocked() || tool !== 'pet' || care.hidden) return;
+        const action = pet.catnip();
+        if (action) {
+            stopPetting();
+            stage.focus({ preventScroll: true });
+            toast({ rub: '贴着小鱼蹭一蹭', bat: '伸爪拍小鱼！', sniff: '凑近闻闻猫薄荷' }[action]);
+        } else toast('小鱼先歇一会儿，' + Math.ceil(pet.cooldown) + ' 秒后再试');
+    };
 
     function award(hearts) {
         vitals();
@@ -210,7 +221,9 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
     });
     stage.addEventListener('keydown', e => {
         if (care.hidden || e.target !== stage || blocked() || !view) return;
-        if (tool === 'sleep' && [' ', 'Enter'].includes(e.key)) choose('pet');
+        if (tool === 'pet' && e.key.toLowerCase() === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            if (!e.repeat) mint.click();
+        } else if (tool === 'sleep' && [' ', 'Enter'].includes(e.key)) choose('pet');
         else if (tool === 'feed' && ['1','2','3'].includes(e.key)) {
             if (!e.repeat) feed(Number(e.key) - 1);
         } else if (tool === 'wand' && e.key === ' ') {
@@ -267,7 +280,7 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
     }
     function restOrEat() {
         const tired = pet.tired;
-        choose(tired ? 'sleep' : 'feed');
+        choose(tired ? 'sleep' : 'feed', true, tired);
         toast(tired ? '玩累啦，让我睡一会儿' : '饿啦，想吃' + menu[pet.trait].name);
     }
     function draw(ctx, cat) {
@@ -324,18 +337,20 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         cat.drawPawTip(ctx);
         ctx.restore();
     }
-    function tick(dt, cat) {
+    function tick(dt, cat, holding) {
         if (care.hidden) {
             cat.sleeping = false;
             cat.lean = 0;
             return;
         }
         if (!blocked()) {
-            const asleep = pet.sleeping;
-            const allowNap = tool === 'pet' || (tool === 'feed' && pet.full && !eating)
+            const asleep = pet.sleeping, previous = pet.activity;
+            const allowNap = (tool === 'pet' && !holding) || (tool === 'feed' && !eating)
                 || (tool === 'wand' && pet.tired && !pounce.active);
-            pet.advance(dt, allowNap);
-            if (!asleep && pet.sleeping) choose('sleep', false);
+            pet.advance(dt, allowNap, tool === 'pet' || tool === 'feed');
+            if (!asleep && pet.sleeping) choose('sleep', false, true);
+            if (asleep && !pet.sleeping) choose('pet', false);
+            if (!previous && pet.activity) stopPetting();
             if (tool === 'wand') chase(dt);
             if (eating) {
                 eating = Math.max(0, eating - dt);
@@ -345,6 +360,7 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
                 dish.style.translate = '0 ' + (bite * 3) + 'px';
                 cat.look = eating ? .45 + bite * .32 : 0;
                 dish.hidden = !eating;
+                if (!eating) pet.groom();
             }
             vitals();
             lastSave += dt;
@@ -353,12 +369,34 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
         cat.sleeping = pet.sleeping;
         cat.lean = !view.reduced && eating ? .012 : 0;
     }
+    function positionToy(m) {
+        if (care.hidden || mint.hidden) return null;
+        const { x, y, w, h, width, height } = view;
+        const lift = m.toy;
+        const tx = Math.max(26, width * .044, x + w * (.057 + .006 * lift - .018 * m.bat));
+        const ty = Math.max(height < 375 ? 71 : 85, y + .484 * h - w * (.204 - .12 * lift + .051 * m.bat));
+        mint.style.left = tx + 'px';
+        mint.style.top = ty + 'px';
+        mint.style.rotate = (-23 + 28 * lift - 32 * m.bat) + 'deg';
+        mint.classList.toggle('resting', pet.cooldown > 0 && !pet.activity);
+        return { x: (tx - x) / w + .026, y: (ty - y - .484 * h) / w };
+    }
+    function positionProps(cat) {
+        if (care.hidden) return;
+        const { x, y, w, h, width, height } = view;
+        const point = (u, v, axis) => cat.surface.sample(cat.xy, u, v, axis);
+        if (eating) {
+            dish.style.left = Math.max(width * .085, x + point(.105, .49, 0) * w) + 'px';
+            dish.style.top = Math.min(height * .68, y + point(.16, .63, 1) * h + w * .025) + 'px';
+        }
+        if (pet.sleeping) {
+            get('dream').style.left = Math.max(width * .16, x + point(.18, .49, 0) * w) + 'px';
+            get('dream').classList.toggle('still', view.reduced);
+        }
+    }
     function resize(next) {
         view = next;
         if (tool === 'wand') resetWand();
-        dish.style.left = Math.max(view.width * .085, view.x + .095 * view.w) + 'px';
-        dish.style.top = view.y + .67 * view.h + 'px';
-        get('dream').style.left = Math.max(view.width * .16, view.x + .205 * view.w) + 'px';
         get('dream').style.top = Math.max(63, view.height * .24) + 'px';
     }
     renderTrait();
@@ -372,7 +410,8 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
             return wandView;
         },
         get action() {
-            if (tool !== 'wand') return { trait: pet.trait, petting: !care.hidden && tool === 'pet' && !blocked() };
+            if (tool !== 'wand') return { trait: pet.trait, petting: !care.hidden && tool === 'pet' && !blocked(),
+                activity: care.hidden ? null : pet.activity, progress: pet.progress };
             return { trait: pet.trait, watching: true, windup: pounce.windup, launch: pounce.launch,
                 nearby: feather.nearby, miss: pounce.miss,
                 aimX: (feather.x - wandView.x) / wandView.w - .269,
@@ -386,6 +425,6 @@ function createCompanion(stage, { stopPetting, toast, earn, reward, react, freeG
             care.hidden = !active;
             if (active) renderTool();
         },
-        resize, tick, draw
+        resize, tick, draw, positionProps, positionToy
     };
 }

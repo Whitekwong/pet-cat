@@ -7,6 +7,67 @@ const step = (motion, input, seconds = 1, fps = 60) => {
     return motion;
 };
 
+test('gentle stroking rolls onto one side before exposing the belly, then settles', () => {
+    for (const fps of [20, 60, 120]) {
+        const m = step(new CatMotion(), {u: .45}, 2, fps);
+        assert.equal(m.roll, 0);
+        step(m, {u: .45}, 3, fps);
+        assert.ok(m.roll > .9 && !m.belly);
+        step(m, {u: .45}, 3, fps);
+        assert.equal(m.belly, 1);
+        step(m, {}, 2, fps);
+        assert.equal(m.belly, 1);
+        step(m, {}, 5, fps);
+        assert.equal(m.roll, 0);
+    }
+});
+
+test('sleep curls and twitches, wake-up and reduced motion clear the pose', () => {
+    const m = step(new CatMotion(), {sleeping:true}, 2);
+    assert.equal(m.curl, 1);
+    let twitch = 0;
+    for (let i = 0; i < 600; i++) {
+        m.update(1/60, {sleeping:true});
+        twitch = Math.max(twitch, m.twitch);
+    }
+    assert.ok(twitch > .5);
+    step(m, {}, .7);
+    assert.equal(m.curl, 0);
+    assert.ok(m.paws.stretch);
+    step(m, {sleeping:true, reduced:true}, 3);
+    assert.equal(m.curl, 0);
+    assert.equal(m.twitch, 0);
+});
+
+test('short finger lifts preserve relaxation but a long pause or a tool change clears it', () => {
+    const m = step(new CatMotion(), { u: .4 }, 2);
+    step(m, {}, .3);
+    step(m, { u: .4 }, 3);
+    assert.equal(m.roll, 1);
+    step(m, { watching: true }, .5);
+    assert.equal(m.roll, 0);
+    step(m, { u: .4 }, 2);
+    step(m, {}, 1);
+    step(m, { u: .4 }, 2);
+    assert.equal(m.roll, 0);
+});
+
+test('idle and toy gestures yield to contact and reduced motion', () => {
+    for (const [activity, field] of [['groom','wash'],['sniff','toy'],['rub','toy'],['bat','bat'],['look','turn']]) {
+        const m = new CatMotion();
+        let peak = 0;
+        for (let i = 0; i < 120; i++) {
+            m.update(1/60, {activity,progress:i/120});
+            peak = Math.max(peak, Math.abs(m[field]));
+        }
+        assert.ok(peak > .25, activity);
+        step(m, {u:.4,activity,progress:.45}, .8);
+        assert.ok(Math.abs(m[field]) < .01);
+        step(m, {activity,progress:.4,reduced:true});
+        assert.equal(m[field], 0);
+    }
+});
+
 test('head contact starts an affectionate nuzzle and release settles it', () => {
     const head = { u: .17, v: .58 };
     const a = step(new CatMotion(), head, .65);

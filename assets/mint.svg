@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="felt" cx=".45" cy=".3" r=".68">
+      <stop stop-color="#a8dcac"/><stop offset=".68" stop-color="#66b59b"/><stop offset="1" stop-color="#318478"/>
+    </radialGradient>
+    <pattern id="thread" width="5" height="5" patternUnits="userSpaceOnUse">
+      <path d="M0 0L5 5M4 0L0 4" stroke="#173f34" stroke-opacity=".14" stroke-width=".8"/>
+    </pattern>
+    <path id="fish" d="M34 54C57 17 100 30 114 58Q118 63 111 70C86 92 57 96 33 69Q9 91 7 77Q13 61 7 44Q6 30 34 54Z"/>
+  </defs>
+  <path d="M47 40Q58 14 73 25L88 43M49 78Q60 103 75 94L81 77" fill="#deb464" stroke="#986732" stroke-width="2"/>
+  <use href="#fish" fill="url(#felt)" stroke="#256958" stroke-width="2"/>
+  <use href="#fish" fill="url(#thread)"/>
+  <path d="M35 60Q64 14 110 60Q72 106 35 63L14 76Q19 60 13 45Z" fill="none" stroke="#fff5c9" stroke-width="1.8" stroke-dasharray="4 4"/>
+  <path d="M79 40Q65 59 80 82M55 48Q42 59 56 74M65 44Q51 59 65 77" stroke="#347c64" stroke-width="4" fill="none"/>
+  <circle cx="92" cy="53" r="6" fill="#193d3a"/><circle cx="94" cy="51" r="2" fill="white"/>
+  <path d="M97 64Q103 69 109 62" stroke="#2c5849" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+</svg>
